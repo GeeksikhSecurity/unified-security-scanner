@@ -1,0 +1,47 @@
+name: Unified Security Scanner
+description: Runs security checks on the checked-out repository and fails if any of them did not run
+inputs:
+  path:
+    description: Folder to scan
+    default: .
+  policy-ref:
+    description: Commit to read .uss.toml from. For pull requests, use the base commit so a change cannot weaken its own gate.
+    default: ''
+outputs:
+  evidence:
+    description: Path of the JSON evidence record
+    value: ${{ steps.scan.outputs.evidence }}
+  sarif:
+    description: Path of the SARIF file
+    value: ${{ steps.scan.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - name: Install pinned scanners
+      shell: bash
+      env:
+        TOOLS: ${{ runner.temp }}/uss-tools
+      run: '"$GITHUB_ACTION_PATH/tools/install.sh" "$TOOLS"'
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        TARGET: ${{ inputs.path }}
+        POLICY_REF: ${{ inputs.policy-ref }}
+        TOOLS: ${{ runner.temp }}/uss-tools
+        OUT: ${{ runner.temp }}/uss
+      run: |
+        mkdir -p "$OUT"
+        target="$(realpath -- "$GITHUB_WORKSPACE/$TARGET")"
+        echo "evidence=$OUT/evidence.json" >> "$GITHUB_OUTPUT"
+        echo "sarif=$OUT/results.sarif" >> "$GITHUB_OUTPUT"
+        args=(--json "$OUT/evidence.json" --sarif "$OUT/results.sarif")
+        if [[ -n "$POLICY_REF" ]]; then args+=(--policy-ref "$POLICY_REF"); fi
+        # Run from the action's own folder: Python imports from the current
+        # folder first, so a scanned repo could otherwise replace the scanner.
+        cd "$GITHUB_ACTION_PATH"
+        export PATH="$TOOLS:$PATH"
+        code=0
+        python3 -m uss scan "$target" "${args[@]}" || code=$?
+        if [[ -f "$OUT/evidence.json" ]]; then python3 -m uss summary "$OUT/evidence.json" >> "$GITHUB_STEP_SUMMARY"; fi
+        exit "$code"
