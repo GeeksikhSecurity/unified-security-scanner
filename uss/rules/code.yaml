@@ -1,0 +1,83 @@
+# Small on purpose: high-signal rules only. Messages never quote matched code.
+rules:
+  - id: code-shell-injection-python
+    languages: [python]
+    severity: ERROR
+    message: A value built at run time is passed to a shell.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$F($CMD, ..., shell=True, ...)
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD)
+      - pattern-not: subprocess.$F("...", ..., shell=True, ...)
+      - pattern-not: os.system("...")
+      - pattern-not: os.popen("...")
+  - id: code-eval-python
+    languages: [python]
+    severity: ERROR
+    message: eval or exec runs a value built at run time.
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: exec($X, ...)
+      - pattern-not: eval("...", ...)
+      - pattern-not: exec("...", ...)
+  - id: code-sql-injection-python
+    languages: [python]
+    severity: ERROR
+    message: A SQL statement is built from strings. Use query parameters.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.execute($A + $B, ...)
+          - pattern: $DB.execute("..." % $X, ...)
+          - pattern: $DB.execute("...".format(...), ...)
+          - pattern: $DB.execute(f"...{$X}...", ...)
+      - pattern-not: $DB.execute("..." + "...", ...)
+  - id: code-unsafe-deserialize-python
+    languages: [python]
+    severity: WARNING
+    message: This loader can run code from untrusted data.
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.load($X, Loader=yaml.Loader)
+      - pattern: yaml.load($X, Loader=yaml.UnsafeLoader)
+  - id: code-tls-verify-off-python
+    languages: [python]
+    severity: ERROR
+    message: Certificate checks are turned off.
+    pattern: requests.$F(..., verify=False, ...)
+  - id: code-shell-injection-js
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A value built at run time is passed to a shell.
+    patterns:
+      - pattern-either:
+          - pattern: child_process.exec($CMD, ...)
+          - pattern: child_process.execSync($CMD, ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: exec($CMD, ...)
+                  - pattern: execSync($CMD, ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      import {..., exec, ...} from "child_process"
+                      ...
+                  - pattern-inside: |
+                      import {..., execSync, ...} from "child_process"
+                      ...
+                  - pattern-inside: |
+                      const {..., exec, ...} = require("child_process")
+                      ...
+      - pattern-not: child_process.exec("...", ...)
+      - pattern-not: child_process.execSync("...", ...)
+      - pattern-not: exec("...", ...)
+      - pattern-not: execSync("...", ...)
+  - id: code-eval-js
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval runs a value built at run time.
+    patterns:
+      - pattern: eval($X)
+      - pattern-not: eval("...")

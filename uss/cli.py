@@ -1,0 +1,106 @@
+"""Command line: scan, selftest, lock and summary."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+from . import __version__, policy, report
+from .engines import ENGINES, NAMES, drop_duplicates, run_engine
+from .engines.mcp import LOCK_FILE, build_lock, collect
+from .model import OK
+from .repo import Repo, RepoError, git
+
+
+def _policy(repo: Repo, ref: str | None) -> policy.Policy:
+    if ref:
+        if ref.startswith("-"):
+            raise policy.PolicyError("--policy-ref must be a branch, tag or commit")
+        git(repo.root, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        listed = git(repo.root, "ls-tree", "--name-only", ref, policy.POLICY_FILE).decode().strip()
+        if not listed:
+            return policy.Policy(source=f"defaults ({ref} has no {policy.POLICY_FILE})")
+        text = git(repo.root, "show", f"{ref}:{policy.POLICY_FILE}").decode()
+        return policy.parse(text, f"{ref}:{policy.POLICY_FILE}", NAMES)
+    path = repo.root / policy.POLICY_FILE
+    return policy.parse(path.read_text(), policy.POLICY_FILE, NAMES) if path.is_file() else policy.Policy()
+
+
+def scan(args) -> int:
+    repo = Repo(args.path, staged=args.staged)
+    rules = _policy(repo, args.policy_ref)
+    if args.fail_on:
+        rules.fail_on = args.fail_on
+    chosen = args.only.split(",") if args.only else list(NAMES)
+    if set(chosen) - set(NAMES):
+        raise policy.PolicyError(f"unknown engine; choose from {', '.join(NAMES)}")
+    results = [run_engine(e(), repo) for e in ENGINES if e.name in chosen]
+    drop_duplicates(results)
+    notes = policy.apply(rules, results)
+    outcome = policy.verdict(rules, results)
+    when = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    data = report.evidence(repo, results, rules, outcome, notes, when, partial=set(chosen) != set(NAMES) or args.staged)
+    if args.sarif:
+        report.write_json(args.sarif, report.sarif(data))
+    if args.json == "-":
+        print(json.dumps(data))
+    else:
+        if args.json:
+            report.write_json(args.json, data)
+        print(report.terminal(data))
+    return policy.EXIT[outcome]
+
+
+def selftest(_args) -> int:
+    results = [run_engine(e()) for e in ENGINES]
+    for r in results:
+        print(f"{'ok' if r.status == OK else 'PROBLEM':<8} {r.name:<10} {report.clean(r.version)}  {report.clean(r.detail)}".rstrip())
+    return 0 if all(r.status == OK for r in results) else 2
+
+
+def lock(args) -> int:
+    repo = Repo(args.path)
+    tools, _ = collect(repo)
+    (repo.root / LOCK_FILE).write_text(build_lock(tools))
+    print(f"Locked {len(tools)} tool definitions in {LOCK_FILE}. Review the change before you commit it.")
+    return 0
+
+
+def summary(args) -> int:
+    reports = [json.loads(Path(p).read_text()) for p in args.reports]
+    bad = [p for p, r in zip(args.reports, reports) if r.get("schema") != report.SCHEMA]
+    if bad:
+        raise policy.PolicyError(f"not a scanner report: {', '.join(bad)}")
+    print(report.summary(reports))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="uss", description="Run security checks and prove that they ran.")
+    parser.add_argument("--version", action="version", version=__version__)
+    commands = parser.add_subparsers(required=True)
+    p = commands.add_parser("scan", help="scan a repository (exit 0 pass, 1 findings, 2 incomplete)")
+    p.add_argument("path", nargs="?", default=".")
+    p.add_argument("--only", metavar="ENGINES", help=f"comma-separated: {','.join(NAMES)}")
+    p.add_argument("--staged", action="store_true", help="scan only staged content, for a pre-commit hook")
+    p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"])
+    p.add_argument("--policy-ref", metavar="REF", help="read .uss.toml from this commit, so a pull request cannot weaken it")
+    p.add_argument("--json", metavar="FILE", help="write the evidence record; - for stdout")
+    p.add_argument("--sarif", metavar="FILE")
+    p.set_defaults(run=scan)
+    commands.add_parser("selftest", help="check that every engine finds its planted sample").set_defaults(run=selftest)
+    p = commands.add_parser("lock", help="record the reviewed MCP tool definitions")
+    p.add_argument("path", nargs="?", default=".")
+    p.set_defaults(run=lock)
+    p = commands.add_parser("summary", help="combine reports from several repos into one table")
+    p.add_argument("reports", nargs="+")
+    p.set_defaults(run=summary)
+    args = parser.parse_args(argv)
+    try:
+        return args.run(args)
+    except (policy.PolicyError, RepoError, OSError, json.JSONDecodeError) as err:
+        print(f"uss: {report.clean(err)}", file=sys.stderr)
+        return 2
