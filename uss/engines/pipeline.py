@@ -21,6 +21,7 @@ PIPE_SHELL = re.compile(r"\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b")
 NPX = re.compile(r"(?:^|[\s;&|(])(npx|bunx|pnpm dlx|yarn dlx)\s+((?:-{1,2}[\w-]+(?:=\S+)?\s+)*)(@?[\w./-]+)(@[\w.^~-]+)?")
 STEP = re.compile(r"^(\s*)-\s+(?:name|uses|run|id|if|env|with|shell|continue-on-error)\s*:")
 GLOBAL_NPM = re.compile(r"\bnpm\s+(?:i|install)\s+(?:-g|--global)\s+(@?[\w./-]+)(@[\w.^~-]+)?")
+WRITE_ALL = re.compile(r"""^\s*(?:permissions|["']permissions["'])\s*:\s*["']?write-all\b""")
 EXACT = re.compile(r"^@\d+\.\d+\.\d+")
 
 
@@ -54,6 +55,8 @@ def check(text: str, path: str, npm_names: set[str]) -> list[Finding]:
         out.append(Finding(rule, severity, path, index + 1, message, context=lines[index].strip()))
 
     for i, line in enumerate(lines):
+        if WRITE_ALL.search(line):
+            add("pipeline-write-all", "high", i, "Gives every job write access to everything. List only the permissions each job needs.")
         if FAKE.search(line):
             add("pipeline-fabricated-result", "high", i, "Writes an empty scan result, so the upload looks like a clean scan.")
         if BRACE_GLOB.search(line):
@@ -85,7 +88,8 @@ def check(text: str, path: str, npm_names: set[str]) -> list[Finding]:
     return out
 
 
-SAMPLE = """jobs:
+SAMPLE = """permissions: write-all
+jobs:
   a:
     steps:
       - name: audit
@@ -109,7 +113,8 @@ class Pipeline:
     def selftest(self) -> None:
         found = {f.rule for f in check(SAMPLE, "sample.yml", set())}
         expected = {"pipeline-masked-check", "pipeline-fabricated-result", "pipeline-blind-glob",
-                    "pipeline-remote-script", "pipeline-unlocked-package", "pipeline-nonblocking-check"}
+                    "pipeline-remote-script", "pipeline-unlocked-package", "pipeline-nonblocking-check",
+                    "pipeline-write-all"}
         if expected - found:
             raise SelfTestFailed(f"planted problems not found: {', '.join(sorted(expected - found))}")
 

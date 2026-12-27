@@ -11,8 +11,9 @@ from .mcp import Mcp
 from .pipeline import Pipeline
 from .repo_files import RepoFiles
 from .secrets import Secrets
+from .trust import Trust
 
-ENGINES = (Secrets, Pipeline, Mcp, RepoFiles, Gitleaks, Opengrep, Osv, Zizmor)
+ENGINES = (Secrets, Pipeline, Trust, Mcp, RepoFiles, Gitleaks, Opengrep, Osv, Zizmor)
 NAMES = tuple(e.name for e in ENGINES)
 
 

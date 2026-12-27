@@ -14,7 +14,8 @@ is `INCOMPLETE`, never a pass.
 | Engine | Finds | Uses |
 | --- | --- | --- |
 | `secrets` | Current key formats, fast enough for a commit hook | Built in |
-| `pipeline` | CI checks that cannot fail, fake scan results, unpinned downloads | Built in |
+| `pipeline` | CI checks that cannot fail, fake scan results, unpinned downloads, workflows with write access to everything | Built in |
+| `trust` | AWS trust policies (JSON) that let any GitHub repository sign in | Built in |
 | `mcp` | Poisoned tool descriptions, changed tools, unsafe tool code, unpinned MCP servers, hidden text in skills | Built in |
 | `repo` | Missing lockfile, licence or `AGENTS.md` | Built in |
 | `gitleaks` | A wider set of secrets | [Gitleaks](https://github.com/gitleaks/gitleaks) |

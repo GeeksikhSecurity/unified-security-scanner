@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from ..model import Finding, SelfTestFailed
 
 LOCK_FILE = ".uss-mcp-lock.json"
+LOCK_VERSION = 2  # 1 did not cover titles, output schemas or annotations such as readOnlyHint
 
 HIDDEN = re.compile("[\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
 CONCEAL = re.compile(
@@ -32,6 +33,7 @@ class Tool:
     schema: str
     path: str
     line: int
+    extra: str = ""  # everything else a client may act on: title, output schema, annotations
 
     @property
     def key(self) -> str:
@@ -39,7 +41,8 @@ class Tool:
 
     @property
     def digest(self) -> str:
-        return hashlib.sha256(f"{self.text}\0{self.schema}".encode()).hexdigest()
+        parts = json.dumps([self.name, self.text, self.schema, self.extra])
+        return hashlib.sha256(parts.encode()).hexdigest()
 
 
 def _const(node) -> str:
@@ -50,6 +53,10 @@ def _const(node) -> str:
     if isinstance(node, ast.JoinedStr):
         return "".join(_const(v) for v in node.values)
     return ""
+
+
+def _extra(keywords, covered: set[str]) -> str:
+    return json.dumps(sorted([k.arg or "**", ast.unparse(k.value)] for k in keywords if k.arg not in covered))
 
 
 def _tool_decorator(func) -> ast.AST | None:
@@ -73,18 +80,22 @@ def python_tools(tree: ast.AST, path: str) -> list[tuple[Tool, ast.AST | None]]:
                     text = _const(kw.value) or text
                 if kw.arg == "name":
                     name = _const(kw.value) or name
-            out.append((Tool(name, text, ast.unparse(node.args), path, node.lineno), node))
+            extra = _extra(getattr(deco, "keywords", []), {"name", "description"})
+            returns = ast.unparse(node.returns) if node.returns else ""
+            out.append((Tool(name, text, ast.unparse(node.args), path, node.lineno, extra + returns), node))
         elif isinstance(node, ast.Call):
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             kws = {k.arg: k.value for k in node.keywords}
             if called == "Tool" and {"name", "description"} <= kws.keys():
                 schema = ast.unparse(kws["inputSchema"]) if "inputSchema" in kws else ""
-                out.append((Tool(_const(kws["name"]), _const(kws["description"]), schema, path, node.lineno), None))
+                extra = _extra(node.keywords, {"name", "description", "inputSchema"})
+                out.append((Tool(_const(kws["name"]), _const(kws["description"]), schema, path, node.lineno, extra), None))
     return out
 
 
 _STR = r"""(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)"""
 JS_TOOL = re.compile(r"\.(?:registerTool|tool)\(\s*" + _STR + r"\s*,\s*(?:" + _STR + r"|\{(.{0,4000}?)\}\s*,\s*(?:async\b|\())", re.S)
+JS_HANDLER = re.compile(r"\basync\b|\bfunction\b|=>")
 JS_DESCRIPTION = re.compile(r"\bdescription\s*:\s*" + _STR, re.S)
 
 
@@ -98,7 +109,9 @@ def js_tools(text: str, path: str) -> list[Tool]:
         source = described.groups() if described else groups[3:6]
         words = next((g for g in source if g is not None), "")
         words = re.sub(r"\\u\{?([0-9a-fA-F]{4,6})\}?", lambda m: chr(int(m.group(1), 16)), words)
-        out.append(Tool(name, words, body, path, text.count("\n", 0, match.start()) + 1))
+        # server.tool(name, description, schema, annotations, handler) keeps them after the match.
+        extra = "" if groups[6] is not None else JS_HANDLER.split(text[match.end():match.end() + 4000], maxsplit=1)[0]
+        out.append(Tool(name, words, body, path, text.count("\n", 0, match.start()) + 1, extra))
     return out
 
 
@@ -111,7 +124,8 @@ def json_tools(text: str, path: str) -> list[Tool]:
     if not isinstance(tools, list):
         return []
     return [
-        Tool(str(t["name"]), str(t.get("description", "")), json.dumps(t.get("inputSchema"), sort_keys=True), path, 1)
+        Tool(str(t["name"]), str(t.get("description", "")), json.dumps(t.get("inputSchema"), sort_keys=True), path, 1,
+             json.dumps({k: v for k, v in t.items() if k not in {"name", "description", "inputSchema"}}, sort_keys=True))
         for t in tools if isinstance(t, dict) and "name" in t and "description" in t
     ]
 
@@ -265,9 +279,14 @@ def check_lock(tools: list[Tool], lock_text: str | None) -> list[Finding]:
         return [Finding("mcp-no-lock", "medium", tools[0].path, 1,
                         f"{len(tools)} tool definitions are not locked. Review them, then run 'uss lock'.", context="lock")]
     try:
-        locked = json.loads(lock_text)["tools"]
-    except (json.JSONDecodeError, KeyError, TypeError):
+        lock = json.loads(lock_text)
+        locked, version = dict(lock["tools"]), lock.get("version")
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
         return [Finding("mcp-lock-invalid", "high", LOCK_FILE, 1, "The lock file cannot be read.")]
+    if version != LOCK_VERSION:
+        return [Finding("mcp-lock-outdated", "high", LOCK_FILE, 1,
+                        "This lock was made by a version that did not cover annotations such as readOnlyHint. "
+                        "Review the tools, then run 'uss lock'.", context="lock")]
     out = []
     for tool in tools:
         known = locked.get(tool.key)
@@ -281,7 +300,7 @@ def check_lock(tools: list[Tool], lock_text: str | None) -> list[Finding]:
 
 
 def build_lock(tools: list[Tool]) -> str:
-    return json.dumps({"version": 1, "tools": {t.key: t.digest for t in sorted(tools, key=lambda t: t.key)}}, indent=2) + "\n"
+    return json.dumps({"version": LOCK_VERSION, "tools": {t.key: t.digest for t in sorted(tools, key=lambda t: t.key)}}, indent=2) + "\n"
 
 
 SAMPLE = '''

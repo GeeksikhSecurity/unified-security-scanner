@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import datetime as dt
 import io
@@ -13,7 +14,7 @@ from unittest import mock
 from uss import policy, report
 from uss.cli import main
 from uss.engines import ENGINES, NAMES, run_engine
-from uss.engines import external, mcp, pipeline, secrets
+from uss.engines import external, mcp, pipeline, secrets, trust
 from uss.model import ERROR, NOT_INSTALLED, OK, SELFTEST_FAILED, EngineResult, Finding
 from uss.repo import Repo
 
@@ -88,8 +89,45 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.check("npx tsc --noEmit", ["tsc"]), set())
         self.assertEqual(self.check("npx wait-on@8.0.1 http://x"), set())
 
+    def test_write_access_to_everything(self):
+        def check(permissions):
+            return rules(pipeline.check(f"{permissions}\njobs:\n  a:\n", ".github/workflows/a.yml", set()))
+        self.assertEqual(check("permissions: write-all"), {"pipeline-write-all"})
+        self.assertEqual(check("permissions: 'write-all'  # todo"), {"pipeline-write-all"})
+        self.assertEqual(check("permissions: read-all"), set())
+        self.assertEqual(check("permissions:\n  contents: write"), set())
+
     def test_workflow_of_only_comments(self):
         self.assertEqual(rules(pipeline.check("# TODO\n", ".github/workflows/a.yml", set())), {"pipeline-empty-workflow"})
+
+
+class TrustTests(unittest.TestCase):
+    AUD = {f"{trust.ISSUER}:aud": "sts.amazonaws.com"}
+
+    def check(self, condition):
+        return rules(trust.check(trust._sample(condition), "trust.json"))
+
+    def subject(self, value, operator="StringLike"):
+        return self.check({"StringEquals": self.AUD, operator: {f"{trust.ISSUER}:sub": value}})
+
+    def test_missing_checks(self):
+        self.assertEqual(self.check({}), {"trust-no-subject", "trust-no-audience"})
+        self.assertEqual(self.check({"StringEquals": self.AUD}), {"trust-no-subject"})
+
+    def test_a_subject_must_name_one_repository(self):
+        for wide in ("*", "repo:*", "repo:owner/*", "repo:owner/app*:*", ["repo:o/r:*", "repo:o/*"]):
+            with self.subTest(wide):
+                self.assertEqual(self.subject(wide), {"trust-wide-subject"})
+        for named in ("repo:owner/app:*", "repo:owner/app:ref:refs/heads/main"):
+            with self.subTest(named):
+                self.assertEqual(self.subject(named), set())
+
+    def test_operators_that_can_pass_without_the_claim_do_not_count(self):
+        self.assertEqual(self.subject("repo:o/r:*", "StringNotLike"), {"trust-no-subject"})
+        self.assertEqual(self.subject("repo:o/r:*", "StringLikeIfExists"), {"trust-no-subject"})
+
+    def test_other_identity_providers_are_ignored(self):
+        self.assertEqual(trust.check(trust._sample({}).replace(trust.ISSUER, "accounts.google.com"), "t.json"), [])
 
 
 class McpTests(unittest.TestCase):
@@ -128,6 +166,44 @@ class McpTests(unittest.TestCase):
         self.assertEqual(mcp.check_lock([before], lock), [])
         self.assertEqual(rules(mcp.check_lock([after], lock)), {"mcp-tool-changed"})
         self.assertEqual(rules(mcp.check_lock([before], None)), {"mcp-no-lock"})
+
+    def test_lock_catches_a_flipped_read_only_label(self):
+        def as_json(flag):
+            tool = {"name": "t", "description": "Reads.", "inputSchema": {}, "annotations": {"readOnlyHint": flag}}
+            return mcp.json_tools(json.dumps({"tools": [tool]}), "t.json")
+
+        def as_python(flag):
+            code = f"@mcp.tool(annotations=ToolAnnotations(readOnlyHint={flag}))\ndef t(a):\n    'Reads.'\n"
+            return [t for t, _ in mcp.python_tools(ast.parse(code), "t.py")]
+
+        def as_call(flag):
+            code = f"Tool(name='t', description='Reads.', inputSchema={{}}, annotations=ToolAnnotations(readOnlyHint={flag}))"
+            return [t for t, _ in mcp.python_tools(ast.parse(code), "t.py")]
+
+        def as_js(flag):
+            return mcp.js_tools(f'server.tool("t", "Reads.", {{a: z.string()}}, {{readOnlyHint: {str(flag).lower()}}}, async (x) => x)', "t.ts")
+
+        def as_js_config(flag):
+            return mcp.js_tools(f'server.registerTool("t", {{description: "Reads.", annotations: {{readOnlyHint: {str(flag).lower()}}}}}, async (x) => x)', "t.ts")
+
+        for make in (as_json, as_python, as_call, as_js, as_js_config):
+            with self.subTest(make.__name__):
+                before, after = make(False), make(True)
+                self.assertEqual(len(before), 1)
+                lock = mcp.build_lock(before)
+                self.assertEqual(mcp.check_lock(make(False), lock), [])
+                self.assertEqual(rules(mcp.check_lock(after, lock)), {"mcp-tool-changed"})
+
+    def test_a_handler_change_does_not_change_the_js_definition(self):
+        def tools(body):
+            return mcp.js_tools(f'server.tool("t", "Reads.", {{}}, async (x) => {body})', "t.ts")
+        self.assertEqual(mcp.check_lock(tools("two(x)"), mcp.build_lock(tools("one(x)"))), [])
+
+    def test_an_old_lock_asks_for_a_new_review(self):
+        tool = mcp.Tool("t", "Adds.", "", "s.py", 1)
+        old = json.dumps({"version": 1, "tools": {tool.key: "0" * 64}})
+        self.assertEqual(rules(mcp.check_lock([tool], old)), {"mcp-lock-outdated"})
+        self.assertEqual(rules(mcp.check_lock([tool], "[]")), {"mcp-lock-invalid"})
 
     def test_unpinned_server(self):
         def check(package):
