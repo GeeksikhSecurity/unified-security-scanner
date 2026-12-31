@@ -12,11 +12,12 @@ from pathlib import Path
 from unittest import mock
 
 from uss import policy, report
+from uss import repo as repo_module
 from uss.cli import main
 from uss.engines import ENGINES, NAMES, run_engine
 from uss.engines import external, mcp, pipeline, secrets, trust
 from uss.model import ERROR, NOT_INSTALLED, OK, SELFTEST_FAILED, EngineResult, Finding
-from uss.repo import Repo
+from uss.repo import Repo, RepoError
 
 ROOT = Path(__file__).resolve().parent.parent
 DAY = dt.date(2027, 1, 10)
@@ -371,6 +372,76 @@ class GateTests(TempRepo):
             policy.apply(accepted, [result], DAY)
             policy.mark_unread([result])
             self.assertEqual(policy.verdict(accepted, [result]), expected)
+
+    def test_git_settings_in_the_scanned_folder_never_run(self):
+        ran = self.dir.parent / "ran"
+        ran.mkdir()
+
+        def trap(name):
+            return f"touch '{ran}/{name}'; cat"
+
+        def stale(path):
+            os.utime(path, (1, 1))  # makes git compare the content again
+
+        inner = self.dir.parent / "inner"
+        subprocess.run(["git", "init", "-q", str(inner)], check=True)
+        (inner / "f.txt").write_text("x")
+        for args in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", str(inner), *args], check=True)
+        self.git("init", "-q", "-b", "main")
+        self.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(inner), "sub")
+        for name in ("a.txt", "b.txt", "c.txt", "gone.txt"):
+            self.write(name, f"{name}\n")
+        self.write(".uss.toml", 'fail_on = "high"\n')
+        self.write(".gitattributes", "a.txt filter=one diff=one\nb.txt filter=x=y\nc.txt filter=long\n*.toml diff=one\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        sub = ["-C", str(self.dir / "sub"), "config"]
+        for args in (["config", "filter.one.clean", trap("clean")], ["config", "filter.x=y.clean", trap("equals")],
+                     ["config", "filter.x=y.required", "true"],
+                     ["config", "filter.long.process", trap("process")], ["config", "diff.one.textconv", trap("textconv")],
+                     ["config", "diff.external", trap("external")], ["config", "core.fsmonitor", trap("fsmonitor")],
+                     ["config", "core.pager", trap("pager")],
+                     # A missing object makes git fetch it, using a command the folder chooses.
+                     ["config", "remote.origin.url", str(inner)], ["config", "remote.origin.promisor", "true"],
+                     ["config", "remote.origin.uploadpack", trap("uploadpack")], ["config", "extensions.partialClone", "origin"],
+                     ["config", "protocol.file.allow", "always"],
+                     [*sub, "filter.inner.clean", trap("submodule")]):
+            self.git(*args)
+        info = subprocess.run(["git", "-C", str(self.dir / "sub"), "rev-parse", "--git-path", "info/attributes"], capture_output=True, text=True).stdout.strip()
+        (self.dir / "sub" / info).parent.mkdir(exist_ok=True)
+        (self.dir / "sub" / info).write_text("* filter=inner\n")
+        hook = self.dir / ".git/hooks/post-index-change"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\n{trap('hook')}\n")
+        hook.chmod(0o755)
+        blob = subprocess.run(["git", "-C", str(self.dir), "rev-parse", "HEAD:gone.txt"], capture_output=True, text=True).stdout.strip()
+        (self.dir / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        for path in ("a.txt", "b.txt", "c.txt", "gone.txt", "sub/f.txt"):
+            stale(self.dir / path)
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.quotePath", "GIT_CONFIG_VALUE_0": "false"}):
+            code, out = self.uss("scan", str(self.dir), "--only", "secrets", "--policy-ref", "main", "--json", "-")
+            self.assertEqual(code, 0, out)
+            self.assertFalse(json.loads(out)["repo"]["uncommitted_changes"])
+            self.write("a.txt", "changed\n")
+            self.assertTrue(Repo(self.dir).dirty)
+            self.git("rm", "-q", "--cached", "b.txt")
+            for path in ("a.txt", "gone.txt"):
+                self.git("-c", "filter.one.clean=", "update-index", "--force-remove", path)
+            self.git("-c", "filter.one.clean=", "add", "a.txt")
+            for path in ran.iterdir():
+                path.unlink()  # anything the setup itself set off
+            stale(self.dir / "a.txt")
+            self.uss("scan", str(self.dir), "--only", "secrets", "--staged")
+            with self.assertRaises(RepoError):
+                repo_module.git(self.dir, "cat-file", "blob", blob)
+        self.assertEqual(sorted(p.name for p in ran.iterdir()), [])
+
+    def test_a_git_too_old_to_switch_filters_off_is_refused(self):
+        self.git("init", "-q")
+        old = subprocess.CompletedProcess([], 0, b"core.bare\0", b"")
+        with mock.patch.object(repo_module.subprocess, "run", return_value=old), self.assertRaises(RepoError):
+            Repo(self.dir)
 
     def test_links_out_of_the_repo_are_not_followed(self):
         outside = self.dir.parent / "outside.txt"

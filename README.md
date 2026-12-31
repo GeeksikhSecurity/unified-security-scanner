@@ -108,6 +108,8 @@ A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-u
 
 - It never runs code from the scanned repo, so it cannot confirm that a flaw is exploitable.
 - It scans current files, not git history.
+- It needs Git 2.31 or later. Git filters are switched off, so a file that uses one, such as Git LFS,
+  may be reported as an uncommitted change.
 - `mcp` follows a tool's arguments through simple assignments inside one Python
   function. It misses flaws that cross functions, and does not check TypeScript tool code.
 - `code` has a small rule set. Keep CodeQL on for public repos.

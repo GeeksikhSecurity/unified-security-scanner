@@ -20,13 +20,31 @@ class RepoError(Exception):
     pass
 
 
-def git(root: Path, *args: str) -> bytes:
-    # fsmonitor and hooksPath can name programs, so a hostile repo must not set them.
-    cmd = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(root), *args]
-    proc = subprocess.run(cmd, capture_output=True, timeout=120)
+def git(root: Path, *args: str, settings: tuple[tuple[str, str], ...] = ()) -> bytes:
+    """Run git without letting the folder's own .git/config start a program."""
+    env = dict(os.environ)
+    env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")  # never fetch or write
+    settings = (("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), *settings)
+    # Passed by environment, because "-c" cannot carry a name that contains "=".
+    start = int(env.get("GIT_CONFIG_COUNT") or 0)
+    for i, (key, value) in enumerate(settings, start):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    env["GIT_CONFIG_COUNT"] = str(start + len(settings))
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=120, env=env)
     if proc.returncode:
         raise RepoError(proc.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
     return proc.stdout
+
+
+def filters_off(root: Path) -> tuple[tuple[str, str], ...]:
+    """Settings that switch off every clean and process filter, which git status would otherwise run."""
+    listed = git(root, "config", "--list", "--name-only", "-z", settings=(("uss.guard", "1"),))
+    names = {n for n in os.fsdecode(listed).split("\0") if n}
+    if "uss.guard" not in names:
+        raise RepoError("git 2.31 or later is needed to scan safely")
+    drivers = {n.rpartition(".")[0] for n in names if n.startswith("filter.")}
+    return tuple((f"{d}.{key}", value) for d in sorted(drivers)
+                 for key, value in (("clean", ""), ("process", ""), ("required", "false")))
 
 
 class Repo:
@@ -61,7 +79,8 @@ class Repo:
                 self.commit = git(self.root, "rev-parse", "HEAD").decode().strip()
             except RepoError:
                 self.commit = ""  # no commits yet
-            self.dirty = bool(git(self.root, "status", "--porcelain").strip())
+            self.dirty = bool(git(self.root, "status", "--porcelain", "--ignore-submodules=dirty",
+                                  settings=filters_off(self.root)).strip())
         return sorted({n for n in out.decode(errors="surrogateescape").split("\0") if n})
 
     def _load(self) -> None:
