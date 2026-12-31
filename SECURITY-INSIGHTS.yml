@@ -1,6 +1,6 @@
 header:
   schema-version: 2.1.0
-  last-updated: '2026-09-23'
+  last-updated: '2026-12-31'
   last-reviewed: '2026-09-23'
   expiration-date: '2027-09-23'
   project-url: 'https://github.com/GeeksikhSecurity/unified-security-scanner'
@@ -26,16 +26,15 @@ security-testing:
   - name: 'CodeQL'
     type: SAST
     rulesets:
-      - security-and-quality
       - security-extended
     integration:
       adhoc: true
       ci: true
       release: false
     results: {}
-    comment: 'enhanced-security-scan.yml runs on a weekly cron in addition to push/PR. Tool homepage: https://github.com/github/codeql-action'
-  - name: 'Semgrep'
-    type: SAST
+    comment: 'codeql.yml checks Python and Actions on pull requests, pushes to main and weekly. Tool homepage: https://github.com/github/codeql-action'
+  - name: 'Unified Security Scanner'
+    type: other
     rulesets:
       - default
     integration:
@@ -43,7 +42,7 @@ security-testing:
       ci: true
       release: false
     results: {}
-    comment: 'Runs on push, PR, and a weekly schedule (Stage 1 of enhanced-security-scan.yml). Tool homepage: https://github.com/semgrep/semgrep'
+    comment: 'This project scans itself in ci.yml, on pull requests, pushes to main and weekly. It runs Gitleaks, Opengrep, OSV-Scanner and zizmor with its built-in checks.'
   - name: 'OpenSSF Scorecard'
     type: other
     rulesets:
@@ -53,7 +52,7 @@ security-testing:
       ci: true
       release: false
     results: {}
-    comment: 'Scorecard type is ''other'' — the security-insights-spec tool-type enum (SCA/SAST/container/secret/fuzzing/other) has no ''scorecard'' value. Tool homepage: https://github.com/ossf/scorecard'
+    comment: 'scorecard.yml runs on pushes to main and weekly, not on pull requests. Scorecard type is ''other'' — the security-insights-spec tool-type enum (SCA/SAST/container/secret/fuzzing/other) has no ''scorecard'' value. Tool homepage: https://github.com/ossf/scorecard'
 security-contacts:
   - type: email
     value: security@geeksikh.com

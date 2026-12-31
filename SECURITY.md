@@ -2,10 +2,12 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 1.x.x   | :white_check_mark: |
-| < 1.0   | :x:                |
+| Version | Supported |
+| --- | --- |
+| 3.x (alpha) | Yes |
+| 2.x and earlier | No |
+
+Version 3 is a rewrite that shares no code with earlier versions.
 
 ## Reporting a Vulnerability
 
@@ -34,29 +36,27 @@ Include the following information:
 
 ### Security Updates
 
-Security updates will be released as patch versions and announced through:
-- GitHub Security Advisories
-- Release notes
-- npm security advisories (if applicable)
+Fixes are made on the `main` branch and announced through GitHub Security Advisories.
+If you pin the action to a commit SHA, update the pin to get a fix.
 
 ## Security Best Practices
 
 When using the Unified Security Scanner:
 
-1. **Keep Updated**: Always use the latest version
-2. **Secure Configuration**: Review `.securityrc.json` settings
-3. **Access Control**: Limit scanner execution to authorized users
-4. **Output Security**: Secure scan reports containing sensitive findings
-5. **Network Security**: Use HTTPS for remote rule downloads
+1. **Pin it**: Use a full commit SHA for the action, and update it regularly
+2. **Protect the policy**: Set `policy-ref` so a pull request cannot loosen its own checks
+3. **Make it required**: A check that is not required only advises
+4. **Treat exit code 2 as a failure**: The scan was incomplete, so it is not a clean result
+5. **Protect the reports**: Matched secrets are left out, but reports still show where weaknesses are
 
 ## Scope
 
 This security policy applies to:
-- Core scanner engine (`packages/core/`)
-- CLI interface (`packages/cli/`)
-- Security rules (`rules/`)
+- The scanner and its rules (`uss/`)
+- The GitHub Action (`action.yml`) and the tool installer (`tools/install.sh`)
+- Integrations (`integrations/`)
 - Documentation and examples
 
 Out of scope:
-- Third-party dependencies (report to respective maintainers)
-- User-provided custom rules or configurations
+- Flaws in Gitleaks, Opengrep, OSV-Scanner or zizmor (report these to their maintainers)
+- Your own `.uss.toml` settings and accepted risks
