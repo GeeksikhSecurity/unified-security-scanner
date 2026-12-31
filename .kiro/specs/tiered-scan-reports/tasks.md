@@ -16,7 +16,7 @@
 - [ ] 4. `watch` (needs the MCP lock fix in #7)
   - [ ] 4.1 Add drift for findings, check states, steps and expiring risks
   - [ ] 4.2 Add decisions and the decision count
-  - _Requirements: 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8_
+  - _Requirements: 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8, 7.9, 7.10_
 - [ ] 5. `read`
   - [ ] 5.1 Add the question file and the four answer states
   - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5_

@@ -92,13 +92,15 @@ report profiles. Each adds something the one before cannot give, and each has a 
 **User story:** As a client on a monthly service, I want to hear only about changes that need a decision, so that alerts stay useful.
 
 1. WHEN an approved evidence and map pair and a new pair are given THE SYSTEM SHALL list new findings, resolved findings, changed check states, changed steps and accepted risks that expire within 30 days.
-2. THE SYSTEM SHALL mark a change "needs a decision" when a check gets weaker, a finding at or above the policy level appears, an approved MCP tool changes, an accepted risk has 30 days or less left, or a release path changes.
+2. THE SYSTEM SHALL mark a change "needs a decision" when a check gets weaker, a finding at or above the policy level appears, an approved MCP tool changes in a way that 7.9 lists, an accepted risk has 30 days or less left, or a release path changes.
 3. THE SYSTEM SHALL put every other change in a summary with a count.
 4. IF a check stopped running THEN THE SYSTEM SHALL report that first, and SHALL NOT count that engine's missing findings as resolved.
 5. IF the two scans used different scanner versions THEN THE SYSTEM SHALL say so and label new findings "may come from a new rule".
 6. WHEN a decision is recorded THE SYSTEM SHALL require the choice (hold, approve or remove), a reason, a role and a date.
 7. THE SYSTEM SHALL count how many changes led to a recorded decision.
 8. WHEN nothing changed and every check is `proven` THE SYSTEM SHALL report "no change" with the date of both scans.
+9. WHEN an approved MCP tool gains write, shell or outbound access, names a new outside address, gives new instructions to the model, or changes its schema or read-only hint THE SYSTEM SHALL show the old and new text and ask for a decision.
+10. WHEN only the wording of an approved MCP tool changes THE SYSTEM SHALL group it in the summary as "review before updating the lock file".
 
 ### Requirement 8: Two readers, one set of facts
 

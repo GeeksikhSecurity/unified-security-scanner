@@ -97,6 +97,7 @@ Without grouping, the reader would face 62 separate alarms. That is why requirem
 
 - The worked example above, from saved evidence with invented names.
 - Each finish test fails when any one of its conditions is removed.
+- Change only a tool's wording: it is grouped. Change its read-only hint: it needs a decision.
 - Lose an engine between two scans: `watch` reports the loss first and resolves nothing.
 - Delete a file holding a secret: `fix` does not say "closed".
 - For every profile, the set of findings at or above the policy level equals the set in the evidence.
