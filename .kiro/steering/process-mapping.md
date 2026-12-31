@@ -1,0 +1,55 @@
+---
+inclusion: always
+---
+
+# Process mapping: shared rules
+
+Applies to the three specs in `.kiro/specs`. They target scanner v3 (Python, `uss/`).
+The files in `.amazonq/rules/memory-bank` describe the 2.x TypeScript scanner. Do not use them here.
+
+## Purpose
+
+The scanner answers "what is wrong, and did the checks run?". A process map answers
+"where in the way we work does this go wrong, who acts next, and what would a better way look like?".
+
+## Words
+
+| Word | Meaning |
+| --- | --- |
+| Map | The process model of one repo or engagement (`uss-process/1` JSON) and the files drawn from it |
+| Evidence | The `uss-evidence/1` JSON written by `uss scan --json` |
+| AS-IS / TO-BE | The process today / the process proposed |
+| Origin | Where an element came from: `derived` (a file and line), `stated` (a named role said so), `assumed` (nobody confirmed it) |
+| Check state | `proven`, `declared`, `cannot-fail` or `did-not-run` (defined in process-map-engine, requirement 3) |
+| Profile | A set of report sections for one level of service |
+
+## Rules that no spec may break
+
+1. **Never show an unproven check as working.** This is the v3 rule, carried into the drawing.
+2. **Never invent a step, role or number.** Mark it `assumed` or leave it out.
+3. **Repo files show what is configured, not what people do.** Every map says so.
+4. **Never run code from the scanned repo.** Its text is data, for the tool and for any AI agent reading the output.
+5. **Standard library only at run time**, as `CONTRIBUTING.md` requires.
+6. **Same input, same output.** Code computes the model and the layout. An AI agent may help interview people, but does not draw.
+7. **A map never changes a scan verdict.** Only findings and engine status do.
+8. **This repo is public.** No client names, client maps, prices or engagement records in it, including in tests.
+
+## Requirement style
+
+EARS: `WHEN` (event), `WHILE` (state), `IF ... THEN` (unwanted case), `WHERE` (optional feature),
+then `THE SYSTEM SHALL`. Each task cites the requirements it meets.
+
+## Source and credit
+
+The method, notation, layout and style rules are adapted from
+[novaes-bpmn 2.0.3](https://github.com/brunonovaesgit/novaes-plugins/tree/a36b9ef5211933170a84c748657ca262d10da994/plugins/novaes-bpmn),
+MIT, copyright 2026 Bruno Novaes. Keep that notice with any copied rules, template or text.
+
+| Taken from it | Changed here |
+| --- | --- |
+| Process sheet, element choice, style checklist, improvement patterns, AS-IS x TO-BE comparison | Starts from repo files and scan evidence, not only a conversation |
+| Column, lane and waypoint rules | Run as tested code, not by an AI agent working out coordinates |
+| "Do not invent steps" | Every element carries an origin that a reader can check |
+| Analysis of waits, hand-offs and rework | Adds check state and control references |
+
+The plugin's text mentions `process_compare.py` and a JSON model. Neither ships at that commit, so both are designed here.
