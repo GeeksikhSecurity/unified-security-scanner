@@ -87,7 +87,7 @@ def terminal(data: dict) -> str:
     words = {
         "pass": f"PASS: every required check ran, and nothing is at {data['policy']['fail_on']} or above.",
         "fail": f"FAIL: at least one finding is at {data['policy']['fail_on']} or above.",
-        "incomplete": "INCOMPLETE: a required check did not run. This is not a clean result."}
+        "incomplete": "INCOMPLETE: a required check did not run or did not read every file. This is not a clean result."}
     out += ["", words[data["verdict"]]]
     if data["verdict"] == "fail" and any(e["status"] not in COVERED for e in data["engines"]):
         out.append("Some checks also did not run, so there may be more.")

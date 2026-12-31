@@ -6,13 +6,14 @@ import os
 import subprocess
 from pathlib import Path
 
-MAX_BYTES = 2_000_000
+from .model import Finding
+
+MAX_BYTES = 20_000_000
 # Files that would let the scanned repo silence an external scanner.
 # Accepted risks belong in .uss.toml, where they need an owner and an expiry.
 SCANNER_CONFIG = {
     ".gitleaks.toml", ".gitleaksignore", ".semgrepignore", "osv-scanner.toml",
-    "zizmor.yml", "zizmor.yaml",
-}
+}  # zizmor runs with --no-config, and zizmor.yml is a common name for a workflow
 
 
 class RepoError(Exception):
@@ -37,6 +38,7 @@ class Repo:
             raise RepoError(f"{root} is not a directory")
         self.staged = staged
         self.skipped: list[dict] = []
+        self.base: str | None = None  # commit that holds the approved policy and tool lock
         self.commit, self.dirty = "", None
         self.is_git = (self.root / ".git").exists()
         if staged and not self.is_git:
@@ -73,14 +75,24 @@ class Repo:
                     continue
                 if not path.is_file():
                     continue  # deleted, or a submodule
-                if path.stat().st_size > MAX_BYTES:
-                    self.skipped.append({"path": name, "reason": f"larger than {MAX_BYTES} bytes"})
-                    continue
-                data = path.read_bytes()
+                with path.open("rb") as handle:
+                    data = handle.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
-                self.skipped.append({"path": name, "reason": f"larger than {MAX_BYTES} bytes"})
+                kind = "binary" if b"\0" in data[:8192] else "text"
+                self.skipped.append({"path": name, "reason": f"{kind} larger than {MAX_BYTES} bytes"})
                 continue
             self._files[name] = data
+
+    def too_large(self) -> list[Finding]:
+        """Large images and archives are normal. Large text was meant to be checked."""
+        return [Finding("file-unread", "medium", s["path"], 1, "Too large to read, so no check covered it.", context="size")
+                for s in self.skipped if s["reason"].startswith("text")]
+
+    def at_base(self, name: str) -> str | None:
+        """A file from the approved commit, or None if that commit does not have it."""
+        if not git(self.root, "ls-tree", "--name-only", self.base, name).strip():
+            return None
+        return git(self.root, "show", f"{self.base}:./{name}").decode()
 
     def names(self, *suffixes: str) -> list[str]:
         return [n for n in self._files if not suffixes or n.endswith(suffixes)]

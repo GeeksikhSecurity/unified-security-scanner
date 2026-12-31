@@ -34,6 +34,7 @@ class Tool:
     path: str
     line: int
     extra: str = ""  # everything else a client may act on: title, output schema, annotations
+    words: str = ""  # the text inside schema and extra, unescaped, because a model reads that too
 
     @property
     def key(self) -> str:
@@ -53,6 +54,27 @@ def _const(node) -> str:
     if isinstance(node, ast.JoinedStr):
         return "".join(_const(v) for v in node.values)
     return ""
+
+
+def _strings(*nodes) -> str:
+    """Every piece of text under these nodes, one per line."""
+    out, todo = [], [n for n in nodes if n is not None]
+    while todo:
+        node = todo.pop()
+        text = _const(node)
+        if text:
+            out.append(text)
+        else:
+            todo += ast.iter_child_nodes(node)
+    return "\n".join(out)
+
+
+def _json_strings(node) -> str:
+    if isinstance(node, dict):
+        return "\n".join(f"{k}\n{_json_strings(v)}" for k, v in node.items())
+    if isinstance(node, list):
+        return "\n".join(map(_json_strings, node))
+    return node if isinstance(node, str) else ""
 
 
 def _extra(keywords, covered: set[str]) -> str:
@@ -82,14 +104,16 @@ def python_tools(tree: ast.AST, path: str) -> list[tuple[Tool, ast.AST | None]]:
                     name = _const(kw.value) or name
             extra = _extra(getattr(deco, "keywords", []), {"name", "description"})
             returns = ast.unparse(node.returns) if node.returns else ""
-            out.append((Tool(name, text, ast.unparse(node.args), path, node.lineno, extra + returns), node))
+            out.append((Tool(name, text, ast.unparse(node.args), path, node.lineno, extra + returns,
+                             _strings(node.args, node.returns, *getattr(deco, "args", []), *(k.value for k in getattr(deco, "keywords", [])))), node))
         elif isinstance(node, ast.Call):
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             kws = {k.arg: k.value for k in node.keywords}
             if called == "Tool" and {"name", "description"} <= kws.keys():
                 schema = ast.unparse(kws["inputSchema"]) if "inputSchema" in kws else ""
                 extra = _extra(node.keywords, {"name", "description", "inputSchema"})
-                out.append((Tool(_const(kws["name"]), _const(kws["description"]), schema, path, node.lineno, extra), None))
+                out.append((Tool(_const(kws["name"]), _const(kws["description"]), schema, path, node.lineno, extra,
+                                 _strings(*kws.values())), None))
     return out
 
 
@@ -97,6 +121,10 @@ _STR = r"""(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)"""
 JS_TOOL = re.compile(r"\.(?:registerTool|tool)\(\s*" + _STR + r"\s*,\s*(?:" + _STR + r"|\{(.{0,4000}?)\}\s*,\s*(?:async\b|\())", re.S)
 JS_HANDLER = re.compile(r"\basync\b|\bfunction\b|=>")
 JS_DESCRIPTION = re.compile(r"\bdescription\s*:\s*" + _STR, re.S)
+
+
+def _unescape(text: str) -> str:
+    return re.sub(r"\\u(?:\{([0-9a-fA-F]{1,6})\}|([0-9a-fA-F]{4}))", lambda m: chr(min(int(m.group(1) or m.group(2), 16), 0x10FFFF)), text)
 
 
 def js_tools(text: str, path: str) -> list[Tool]:
@@ -108,10 +136,9 @@ def js_tools(text: str, path: str) -> list[Tool]:
         described = JS_DESCRIPTION.search(body)
         source = described.groups() if described else groups[3:6]
         words = next((g for g in source if g is not None), "")
-        words = re.sub(r"\\u\{?([0-9a-fA-F]{4,6})\}?", lambda m: chr(int(m.group(1), 16)), words)
         # server.tool(name, description, schema, annotations, handler) keeps them after the match.
         extra = "" if groups[6] is not None else JS_HANDLER.split(text[match.end():match.end() + 4000], maxsplit=1)[0]
-        out.append(Tool(name, words, body, path, text.count("\n", 0, match.start()) + 1, extra))
+        out.append(Tool(name, _unescape(words), body, path, text.count("\n", 0, match.start()) + 1, extra, _unescape(body + "\n" + extra)))
     return out
 
 
@@ -125,8 +152,8 @@ def json_tools(text: str, path: str) -> list[Tool]:
         return []
     return [
         Tool(str(t["name"]), str(t.get("description", "")), json.dumps(t.get("inputSchema"), sort_keys=True), path, 1,
-             json.dumps({k: v for k, v in t.items() if k not in {"name", "description", "inputSchema"}}, sort_keys=True))
-        for t in tools if isinstance(t, dict) and "name" in t and "description" in t
+             json.dumps({k: v for k, v in t.items() if k not in {"name", "description", "inputSchema"}}, sort_keys=True), _json_strings(t))
+        for t in tools if isinstance(t, dict) and "name" in t and t.keys() & {"description", "inputSchema", "annotations"}
     ]
 
 
@@ -136,14 +163,19 @@ def check_text(tool: Tool) -> list[Finding]:
     def add(rule: str, severity: str, message: str) -> None:
         out.append(Finding(rule, severity, tool.path, tool.line, f"Tool '{tool.name}': {message}", context=tool.key))
 
-    if HIDDEN.search(tool.text):
-        add("mcp-hidden-text", "critical", "the description contains invisible characters.")
-    if CONCEAL.search(tool.text):
-        add("mcp-poisoned-description", "critical", "the description tells the model to ignore rules or hide something from the user.")
-    elif STEER.search(tool.text):
-        add("mcp-steering-description", "high", "the description gives the model orders instead of describing the tool.")
-    if CREDENTIAL_PATH.search(tool.text):
-        add("mcp-credential-reference", "high", "the description points at a credential location.")
+    def where(pattern) -> str:
+        if pattern.search(tool.text):
+            return "the description"
+        return "its title, parameters or other text" if pattern.search(tool.words) else ""
+
+    if place := where(HIDDEN):
+        add("mcp-hidden-text", "critical", f"invisible characters in {place}.")
+    if place := where(CONCEAL):
+        add("mcp-poisoned-description", "critical", f"{place} may tell the model to ignore rules or hide something from the user.")
+    elif place := where(STEER):
+        add("mcp-steering-description", "high", f"{place} may give the model orders instead of describing the tool.")
+    if place := where(CREDENTIAL_PATH):
+        add("mcp-credential-reference", "high", f"{place} may point at a credential location.")
     return out
 
 
@@ -299,6 +331,27 @@ def check_lock(tools: list[Tool], lock_text: str | None) -> list[Finding]:
     return out
 
 
+def check_against_base(tools: list[Tool], base: str, lock_text: str | None) -> list[Finding]:
+    """Compare a pull request with the approved lock, so that it cannot approve its own tools."""
+    out = check_lock(tools, base)
+    if any(f.rule in {"mcp-lock-invalid", "mcp-lock-outdated"} for f in out):
+        return out
+    if lock_text is None:
+        if tools:
+            out.append(Finding("mcp-lock-removed", "high", LOCK_FILE, 1, "The approved lock file was deleted.", context="lock"))
+        return out
+    known = {f.fingerprint for f in out}
+    out += [f for f in check_lock(tools, lock_text) if f.fingerprint not in known]
+    try:
+        added = set(json.loads(lock_text)["tools"]) - set(json.loads(base)["tools"]) - {t.key for t in tools}
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return out  # already reported as mcp-lock-invalid, or there are no tools
+    for key in sorted(added):
+        out.append(Finding("mcp-lock-unknown-tool", "high", LOCK_FILE, 1,
+                           f"The lock approves '{key}', which does not exist yet.", context=key))
+    return out
+
+
 def build_lock(tools: list[Tool]) -> str:
     return json.dumps({"version": LOCK_VERSION, "tools": {t.key: t.digest for t in sorted(tools, key=lambda t: t.key)}}, indent=2) + "\n"
 
@@ -344,7 +397,8 @@ class Mcp:
     def scan(self, repo) -> list[Finding]:
         tools, findings = collect(repo)
         lock = repo.text(LOCK_FILE) if LOCK_FILE in repo.names() else None
-        findings += check_lock(tools, lock)
+        base = repo.at_base(LOCK_FILE) if repo.base else None
+        findings += check_lock(tools, lock) if base is None else check_against_base(tools, base, lock)
         for path in self._skills(repo):
             findings += check_skill(repo.text(path), path)
         return findings

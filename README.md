@@ -43,8 +43,8 @@ jobs:
           policy-ref: ${{ github.event.pull_request.base.sha }}
 ```
 
-`policy-ref` reads the policy from the base commit, so a pull request cannot
-loosen the gate that judges it. Make the job a required check, or it only advises.
+`policy-ref` reads the policy and the MCP lock from the base commit, so a pull
+request cannot loosen the gate that judges it. Make the job a required check, or it only advises.
 
 ## Use it on your machine
 
@@ -88,6 +88,13 @@ expires = 2027-03-01
 Accepted findings stay in the JSON report. `optional_engines = ["osv"]` lets a
 check be missing without blocking, and the report still says it did not run.
 
+A new or changed MCP tool blocks a pull request once the base branch has a lock.
+To approve it, first merge an entry for `mcp-tool-changed` or `mcp-tool-unreviewed`
+with the tool's file as the path. Then merge the tool with its updated lock.
+
+A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-unread`
+(syntax not understood) or `file-unread` (text over 20 MB) for that path.
+
 ## Fit with an AI development lifecycle
 
 - **AI-DLC:** `integrations/aidlc` holds a blocking check for the approval gate in
@@ -105,7 +112,10 @@ check be missing without blocking, and the report still says it did not run.
   function. It misses flaws that cross functions, and does not check TypeScript tool code.
 - `code` has a small rule set. Keep CodeQL on for public repos.
 - Text rules for poisoned descriptions catch known wording, not every attack.
-- `osv` sends package names and versions to osv.dev.
+- Parameter descriptions held in a separate Python class are not checked for poisoned text.
+- Binary files over 20 MB are skipped and listed in the report.
+- `osv` runs on every repo and needs a connection to osv.dev. It sends package names
+  and versions there.
 - For cloud templates, containers or more languages, use AWS's
   [Automated Security Helper](https://github.com/awslabs/automated-security-helper).
 
