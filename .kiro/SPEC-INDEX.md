@@ -5,7 +5,7 @@ Status: planned. No code exists yet.
 | Order | Spec | What it adds | Needs |
 | --- | --- | --- | --- |
 | 0 | Scanner v3 ([#7](https://github.com/GeeksikhSecurity/unified-security-scanner/pull/7) into [#6](https://github.com/GeeksikhSecurity/unified-security-scanner/pull/6), then #6 into `main`) | The evidence record these specs read | Review and merge |
-| 1 | [process-map-engine](specs/process-map-engine/requirements.md) | `uss map`: a repo's real security process, drawn from its files and scan evidence | v3 |
+| 1 | [process-map-engine](specs/process-map-engine/requirements.md) | `uss map`: a repo's real security process, worked out from its files and scan evidence, then drawn by Claude's visual skills | v3 |
 | 2 | [security-workflow-library](specs/security-workflow-library/requirements.md) | Ready-made processes for own repos and client work, joined to the derived map | 1 |
 | 3 | [tiered-scan-reports](specs/tiered-scan-reports/requirements.md) | Five report profiles, each adding value to the same scan | 1, 2 |
 | 4 | [actions-hardening](specs/actions-hardening/requirements.md) | 2026 GitHub Actions advice that v3 does not cover yet. Tasks 1 and 2 can start as soon as v3 merges | v3; later tasks need 1 and 2 |

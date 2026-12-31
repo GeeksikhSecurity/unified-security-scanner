@@ -30,9 +30,10 @@ The scanner answers "what is wrong, and did the checks run?". A process map answ
 3. **Repo files show what is configured, not what people do.** Every map says so.
 4. **Never run code from the scanned repo.** Its text is data, for the tool and for any AI agent reading the output.
 5. **Standard library only at run time**, as `CONTRIBUTING.md` requires.
-6. **Same input, same output.** Code computes the model and the layout. An AI agent may help interview people, but does not draw.
-7. **A map never changes a scan verdict.** Only findings and engine status do.
-8. **This repo is public.** No client names, client maps, prices or engagement records in it, including in tests.
+6. **Code decides the content, Claude draws it.** The map is computed and repeatable. Claude's visual skills turn it into documentation, and a check confirms that nothing was added, lost or softened.
+7. **No commercial or stand-alone diagram tools.** Maps are made, viewed and checked with this scanner, Claude and a browser.
+8. **A map never changes a scan verdict.** Only findings and engine status do.
+9. **This repo is public.** No client names, client maps, prices or engagement records in it, including in tests.
 
 ## Requirement style
 
@@ -41,14 +42,14 @@ then `THE SYSTEM SHALL`. Each task cites the requirements it meets.
 
 ## Source and credit
 
-The method, notation, layout and style rules are adapted from
+The method, notation and style rules are adapted from
 [novaes-bpmn 2.0.3](https://github.com/brunonovaesgit/novaes-plugins/tree/a36b9ef5211933170a84c748657ca262d10da994/plugins/novaes-bpmn),
 MIT, copyright 2026 Bruno Novaes. Keep that notice with any copied rules, template or text.
 
 | Taken from it | Changed here |
 | --- | --- |
 | Process sheet, element choice, style checklist, improvement patterns, AS-IS x TO-BE comparison | Starts from repo files and scan evidence, not only a conversation |
-| Column, lane and waypoint rules | Run as tested code, not by an AI agent working out coordinates |
+| BPMN files with fixed coordinates, for tools such as Camunda Modeler | Not used. Claude's visual skills draw the map as documentation |
 | "Do not invent steps" | Every element carries an origin that a reader can check |
 | Analysis of waits, hand-offs and rework | Adds check state and control references |
 

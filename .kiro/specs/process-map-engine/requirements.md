@@ -4,9 +4,10 @@
 
 `uss map` reads a repository's CI files and a scan's evidence, and draws the security process
 that is really configured: what starts it, which checks run, which can block, and how it ends.
-It writes a BPMN 2.0 file, an SVG, a readable document and a JSON model.
+It writes a JSON map and a readable document. Claude's visual skills then draw the map as documentation,
+and the scanner checks each drawing against the map.
 
-**Out of scope:** running workflows, executable BPMN, GitLab or Jenkins files, and settings
+**Out of scope:** running workflows, BPMN files, commercial or stand-alone diagram tools, GitLab or Jenkins files, and settings
 held only on GitHub (branch protection, environments), which are not in repo files.
 
 ## Requirements
@@ -65,19 +66,21 @@ held only on GitHub (branch protection, environments), which are not in repo fil
 6. THE SYSTEM SHALL say in the `process-release-unchecked` message that checks in other workflows or in GitHub settings were not considered.
 7. WHEN the `pipeline` engine already reports a step THE SYSTEM SHALL NOT report the same flaw again under `process`.
 
-### Requirement 5: Draw a readable, valid diagram
+### Requirement 5: Draw the map with Claude's visual skills
 
-**User story:** As a consultant, I want files that open in common BPMN tools, so that a client can edit the map without this scanner.
+**User story:** As a consultant, I want clear visuals made by Claude from the scan's own data, so that I can document a process without buying or learning a diagram tool.
 
-1. THE SYSTEM SHALL write a BPMN 2.0 file with `isExecutable="false"` in which every element and flow has a shape or line.
-2. THE SYSTEM SHALL draw the SVG from the same coordinates as the BPMN file.
-3. THE SYSTEM SHALL draw one overview per workflow, with jobs as sub-processes, and one diagram per job.
-4. WHEN a diagram would have more than 30 elements THE SYSTEM SHALL fold runs of setup steps into one "Prepare" step, then split what remains into sub-processes.
-5. THE SYSTEM SHALL list every folded step in the document.
-6. THE SYSTEM SHALL use lanes for who or what does the work, and outside pools for registries, chat and other services.
-7. IF a line would cross a shape that it does not connect THEN THE SYSTEM SHALL move the shape and lay out the diagram again, up to a fixed number of tries.
-8. IF the diagram still fails its style or layout check THEN THE SYSTEM SHALL list the problem in the document and exit with code 2.
-9. WHEN the same commit, evidence and options are used again THE SYSTEM SHALL write identical files.
+1. THE SYSTEM SHALL write `map.json` as the only source of steps, links and check states for every drawing.
+2. WHERE Claude is available THE SYSTEM SHALL provide a skill that draws `map.json` as SVG files, using the visual skills Claude has.
+3. THE SYSTEM SHALL also put a plain Mermaid diagram in `process.md`, so that the map can be read when Claude is not used.
+4. THE SYSTEM SHALL plan one overview per workflow, and one detail visual for each job that holds a check, a release step or a flaw.
+5. WHEN a visual would have more than 7 elements THE SYSTEM SHALL group steps in the plan, and list every grouped step in the document.
+6. THE SYSTEM SHALL require each shape and line in an SVG to carry the id of the map element, group or link that it shows.
+7. WHEN `uss map --check-visual MAP SVG` is run THE SYSTEM SHALL fail if a planned element or link is missing, unknown or repeated, or if a check's state is not written in words on its shape.
+8. IF a visual fails its check THEN THE SYSTEM SHALL name each problem and exit with code 2, and the skill SHALL NOT present that visual as finished.
+9. THE SYSTEM SHALL require a visual to be complete without animation, to work in light and dark, to honour reduced motion, and to hold a title and a description.
+10. WHEN the same commit, evidence and options are used again THE SYSTEM SHALL write identical `map.json` and `process.md` files. Visuals may differ in look, but not in content.
+11. THE SYSTEM SHALL NOT need any commercial or stand-alone diagram tool to create, view or check a map.
 
 ### Requirement 6: Write the process document
 
@@ -92,8 +95,8 @@ held only on GitHub (branch protection, environments), which are not in repo fil
 
 **User story:** As a consultant scanning code I do not control, I want the map to be safe to open and share, so that a repo cannot attack its reader.
 
-1. THE SYSTEM SHALL escape every repo-supplied name for its output format: XML, SVG, Markdown or terminal.
-2. THE SYSTEM SHALL write SVG with no scripts, event handlers, outside links or embedded HTML.
+1. THE SYSTEM SHALL escape every repo-supplied name for its output format: JSON, Mermaid, SVG, Markdown or terminal.
+2. IF an SVG holds a script, event handler, outside link, embedded HTML or document type declaration THEN THE SYSTEM SHALL reject it.
 3. IF a name or condition matches a secret format known to the `secrets` engine THEN THE SYSTEM SHALL replace the match with "[removed]" in every output.
 4. THE SYSTEM SHALL show at most the step name and the tool it runs, and SHALL NOT copy script bodies or environment values.
 5. THE SYSTEM SHALL write only inside `--out`, SHALL NOT follow symbolic links out of it, and SHALL build file names from its own ids.

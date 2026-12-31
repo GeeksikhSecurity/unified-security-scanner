@@ -53,7 +53,7 @@ repos and for client work, joins them to the derived map, and compares AS-IS wit
 
 1. WHEN `uss map --init NAME --out FILE` is run THE SYSTEM SHALL write a copy of that process with every element marked `assumed`.
 2. THE SYSTEM SHALL list the questions still open, asking at most five at a time and offering a default for each.
-3. WHERE the optional agent skill is installed THE SYSTEM SHALL let an AI agent ask those questions and edit the process file, while `uss map` validates and draws it.
+3. WHERE the optional agent skill is installed THE SYSTEM SHALL let an AI agent ask those questions and edit the process file, while `uss map` validates it.
 4. THE SYSTEM SHALL include walk-throughs of three cases for people to check: a simple one, a common exception and a rare one.
 5. WHILE any element is `assumed` THE SYSTEM SHALL label the diagram "Draft: not confirmed" and list those elements.
 

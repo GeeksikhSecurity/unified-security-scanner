@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500" viewBox="0 0 400 500" role="img" aria-labelledby="t d">
+  <title id="t">Two paths that look safe and are not</title>
+  <desc id="d">A pull request goes to a security scan that cannot fail, then an empty result is uploaded and the change looks clean. A version tag goes to build and test, then straight to publishing with no security check.</desc>
+  <style>
+    svg { --ink:#1f2328; --muted:#57606a; --line:#57606a; --card:#f6f8fa; --edge:#8c959f; --accent:#bc4c00; }
+    @media (prefers-color-scheme: dark) { svg { --ink:#e6edf3; --muted:#9198a1; --line:#9198a1; --card:#161b22; --edge:#6e7681; --accent:#f0883e; } }
+    .card { fill:var(--card); stroke:var(--edge); stroke-width:1.5; }
+    .key { stroke:var(--accent); stroke-width:3; }
+    text { font-family:system-ui,-apple-system,"Segoe UI",sans-serif; text-anchor:middle; fill:var(--ink); }
+    .label { font-size:17px; font-weight:600; }
+    .sub { font-size:15px; fill:var(--muted); }
+    .alert { font-size:15px; font-weight:700; fill:var(--accent); }
+    .flow { stroke:var(--line); stroke-width:2; fill:none; stroke-dasharray:1; }
+    .head { fill:var(--line); }
+    .reveal { animation:reveal .4s ease-out both; }
+    .draw { animation:draw .25s ease-in-out both; }
+    .s2{animation-delay:.3s} .s3{animation-delay:.6s} .s4{animation-delay:.9s} .s5{animation-delay:1.2s} .s6{animation-delay:1.5s} .s7{animation-delay:1.8s}
+    .s8{animation-delay:2.1s} .s9{animation-delay:2.4s} .s10{animation-delay:2.7s} .s11{animation-delay:3s} .s12{animation-delay:3.3s}
+    @keyframes reveal { from{opacity:0} to{opacity:1} }
+    @keyframes draw { from{stroke-dashoffset:1} to{stroke-dashoffset:0} }
+    @media (prefers-reduced-motion: reduce) { .reveal,.draw { animation:none; } }
+  </style>
+  <g class="reveal" data-id="ci.start"><rect class="card" x="8" y="10" width="184" height="84" rx="42"/><text class="label" x="100" y="58">Pull request</text></g>
+  <g data-from="ci.start" data-to="ci.security.scan"><path class="flow draw s2" pathLength="1" d="M100 97V118"/><polygon class="head reveal s2" points="94,118 106,118 100,127"/></g>
+  <g class="reveal s3" data-id="ci.security.scan"><rect class="card key" x="8" y="130" width="184" height="84" rx="10"/><text class="label" x="100" y="166">Security scan</text><text class="alert" x="100" y="191">cannot fail</text></g>
+  <g data-from="ci.security.scan" data-to="ci.security.upload"><path class="flow draw s4" pathLength="1" d="M100 217V238"/><polygon class="head reveal s4" points="94,238 106,238 100,247"/></g>
+  <g class="reveal s5" data-id="ci.security.upload"><rect class="card" x="8" y="250" width="184" height="84" rx="10"/><text class="label" x="100" y="286">Upload result</text><text class="sub" x="100" y="311">always empty</text></g>
+  <g data-from="ci.security.upload" data-to="ci.end"><path class="flow draw s6" pathLength="1" d="M100 337V358"/><polygon class="head reveal s6" points="94,358 106,358 100,367"/></g>
+  <g class="reveal s7" data-id="ci.end"><rect class="card" x="8" y="370" width="184" height="84" rx="42" style="stroke-width:3"/><text class="label" x="100" y="418">Looks clean</text></g>
+  <g class="reveal s8" data-id="release.start"><rect class="card" x="208" y="10" width="184" height="84" rx="42"/><text class="label" x="300" y="58">Version tag</text></g>
+  <g data-from="release.start" data-to="release.release.build"><path class="flow draw s9" pathLength="1" d="M300 97V118"/><polygon class="head reveal s9" points="294,118 306,118 300,127"/></g>
+  <g class="reveal s10" data-id="release.release.build"><rect class="card" x="208" y="130" width="184" height="84" rx="10"/><text class="label" x="300" y="178">Build and test</text></g>
+  <g data-from="release.release.build" data-to="release.release.publish"><path class="flow draw s11" pathLength="1" d="M300 217V238"/><polygon class="head reveal s11" points="294,238 306,238 300,247"/></g>
+  <g class="reveal s12" data-id="release.release.publish"><rect class="card key" x="208" y="250" width="184" height="84" rx="10"/><text class="label" x="300" y="286">Publish to npm</text><text class="alert" x="300" y="311">no security check</text></g>
+</svg>

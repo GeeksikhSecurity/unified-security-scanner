@@ -23,12 +23,13 @@ Start after v3 is on `main`. One pull request per numbered task, each with a tes
   - [ ] 5.1 Write `map.json` and `process.md`, with exit codes 0 and 2
   - [ ] 5.2 Add escaping, secret removal and safe file writing before any other writer
   - _Requirements: 1.7, 2.2, 3.6, 6.1, 6.2, 6.3, 6.4, 7.1, 7.3, 7.4, 7.5, 7.6, 7.7_
-- [ ] 6. Layout, BPMN and SVG
-  - [ ] 6.1 Port the layout rules; add the crossing check, folding and splitting
-  - [ ] 6.2 Write BPMN, then SVG from the same coordinates
-  - [ ] 6.3 Add the Novaes MIT notice as `THIRD_PARTY_NOTICES.md` and include it in the package
-  - [ ] 6.4 Open one file in Camunda Modeler and bpmn-js; record the result
-  - _Requirements: 3.5, 3.7, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 7.2_
+- [ ] 6. Visuals drawn by Claude
+  - [ ] 6.1 Plan and group the visuals in `map.json`; write the Mermaid diagram
+  - [ ] 6.2 Add `--check-visual`, with a broken copy of the example SVG for each failure
+  - [ ] 6.3 Write `integrations/process-mapping/SKILL.md`: read the map, draw, check, look, fix
+  - [ ] 6.4 Add the Novaes MIT notice as `THIRD_PARTY_NOTICES.md` and include it in the package
+  - [ ] 6.5 Draw three maps with Claude; view them in light, dark, reduced motion and at phone width
+  - _Requirements: 3.5, 3.7, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 5.10, 5.11, 7.2_
 
 **Done when** `uss map` on commit `55fbb0f` shows the three baseline flaws, and on v3 shows
 its self-scan as a check that can block.

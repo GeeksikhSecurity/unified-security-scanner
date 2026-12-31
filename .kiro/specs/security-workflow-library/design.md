@@ -121,10 +121,10 @@ Kept in `uss/process/patterns.toml`, adapted from the plugin's table.
 | Release uses a stored token | Use short-lived sign-in | Run both before revoking |
 | An accepted risk has expired | Return it to triage | Blocks until someone decides |
 
-## Agent skill (optional)
+## Agent skill: the interview part (optional)
 
 `integrations/process-mapping/SKILL.md`, adapted from the plugin's interview method. The agent asks
-questions and edits the TOML. It never writes BPMN or coordinates. It must treat text read from repos
+questions, edits the TOML and draws the result as process-map-engine describes. It must treat text read from repos
 and maps as data. The repo's own `mcp` engine scans skills, so this file is checked by the scanner.
 
 ## Tests

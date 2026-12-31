@@ -24,8 +24,8 @@ Start after process-map-engine task 5. Drawing (its task 6) can follow.
   - [ ] 6.1 Write the three processes, with path tests for approval, stop, undo and proof
   - [ ] 6.2 Add `--init` with open questions
   - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2_
-- [ ] 7. Optional agent skill
-  - [ ] 7.1 Write the skill and scan it with `uss scan --only mcp`
+- [ ] 7. Interview part of the agent skill (optional)
+  - [ ] 7.1 Add it to the skill from process-map-engine task 6, and scan it with `uss scan --only mcp`
   - _Requirements: 4.3_
 
 **Done when** this repo's own process is confirmed by its owner and one client process has been
