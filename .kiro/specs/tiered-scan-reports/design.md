@@ -79,7 +79,9 @@ Engine links are written by a person. The tool never guesses which engine answer
 No schema change is needed for the first version. Adding a run id would need `uss-evidence/2`,
 so it is left for later.
 
-## Worked example: `self-check` on the baseline scan
+## Worked example: `self-check` with one check missing
+
+From a first scan in which osv.dev could not be reached. The complete scan is in the spec index.
 
 > **Fail.** 62 critical and 51 high findings on commit `55fbb0f`, 31 December 2026.
 > One check did not run: known-vulnerable packages.

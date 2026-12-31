@@ -4,7 +4,7 @@ inclusion: always
 
 # Process mapping: shared rules
 
-Applies to the three specs in `.kiro/specs`. They target scanner v3 (Python, `uss/`).
+Applies to the four specs in `.kiro/specs`. They target scanner v3 (Python, `uss/`).
 The files in `.amazonq/rules/memory-bank` describe the 2.x TypeScript scanner. Do not use them here.
 
 ## Purpose
