@@ -120,7 +120,8 @@ class Opengrep(External):
             "def c(db, name):\n    db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n")
         (root / "planted.js").write_text(
             'const { exec } = require("child_process");\nfunction f(c) { exec(`cat ${c}`); }\n')
-        return {"code-shell-injection-python", "code-eval-python", "code-sql-injection-python", "code-shell-injection-js"}
+        (root / "broken.py").write_text("def (((:\neval(x)\n")
+        return {"code-unread", "code-shell-injection-python", "code-eval-python", "code-sql-injection-python", "code-shell-injection-js"}
 
     def run(self, root: Path) -> list[Finding]:
         (root / ".semgrepignore").write_text("")  # replaces the default list, which skips tests/
@@ -131,12 +132,17 @@ class Opengrep(External):
         fatal = [e for e in data.get("errors", []) if e.get("level") == "error"]
         if fatal:
             raise RuntimeError(f"opengrep reported {len(fatal)} errors: {str(fatal[0].get('type'))[:120]}")
+        # A syntax error hides the code around it, but opengrep still lists the file as scanned.
+        partly = {_relative(e["path"], root) for e in data.get("errors", []) if e.get("path")}
         read = {_relative(p, root) for p in data["paths"]["scanned"]}
         wanted = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and p.suffix in self.SUFFIXES and p.stat().st_size}
         if wanted - read:
             raise RuntimeError(f"opengrep skipped {len(wanted - read)} source files, such as {sorted(wanted - read)[0]}")
         levels = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
         return [
+            Finding("code-unread", "medium", path, 1, "Could not be fully parsed, so part of it was not checked.", context="parse")
+            for path in sorted(partly)
+        ] + [
             Finding(r["check_id"].rpartition(".")[2], levels.get(r["extra"]["severity"], "medium"),
                     _relative(r["path"], root), r["start"]["line"], r["extra"]["message"])
             for r in data["results"]
@@ -146,11 +152,9 @@ class Opengrep(External):
 class Osv(External):
     name = "osv"
     binary = "osv-scanner"
-    MANIFESTS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "poetry.lock", "uv.lock", "pdm.lock",
-                 "Pipfile.lock", "requirements.txt", "go.mod", "Cargo.lock", "Gemfile.lock", "composer.lock", "pom.xml")
 
     def applies(self, repo) -> bool:
-        return any(Path(n).name in self.MANIFESTS for n in repo.names())
+        return True  # OSV-Scanner knows which files it can read; a list here would miss some
 
     def plant(self, root: Path) -> set[str]:
         (root / "package-lock.json").write_text(json.dumps({

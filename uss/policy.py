@@ -7,7 +7,7 @@ import fnmatch
 import tomllib
 from dataclasses import dataclass, field
 
-from .model import COVERED, SEVERITIES, EngineResult, at_least
+from .model import COVERED, ERROR, OK, SEVERITIES, UNREAD, EngineResult, at_least
 
 POLICY_FILE = ".uss.toml"
 MAX_ACCEPT_DAYS = 180
@@ -73,6 +73,14 @@ def apply(policy: Policy, results: list[EngineResult], today: dt.date | None = N
         if not used:
             notes.append(f"Accepted risk no longer matches anything: {item['rule']} in {item['path']}")
     return notes
+
+
+def mark_unread(results: list[EngineResult]) -> None:
+    """An engine that could not read a file did not cover the repo, unless someone accepted that file."""
+    for r in results:
+        paths = sorted({f.path for f in r.findings if f.rule in UNREAD and f.accepted is None})
+        if r.status == OK and paths:
+            r.status, r.detail = ERROR, f"could not fully read {len(paths)} files, such as {paths[0]}"
 
 
 def verdict(policy: Policy, results: list[EngineResult]) -> str:

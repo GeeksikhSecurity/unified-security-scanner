@@ -5,7 +5,7 @@ inputs:
     description: Folder to scan
     default: .
   policy-ref:
-    description: Commit to read .uss.toml from. For pull requests, use the base commit so a change cannot weaken its own gate.
+    description: Commit to read .uss.toml and the MCP lock from. For pull requests, use the base commit so a change cannot weaken its own gate.
     default: ''
 outputs:
   evidence:

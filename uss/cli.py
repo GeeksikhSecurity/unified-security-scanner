@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__, policy, report
 from .engines import ENGINES, NAMES, drop_duplicates, run_engine
 from .engines.mcp import LOCK_FILE, build_lock, collect
-from .model import OK
+from .model import OK, EngineResult
 from .repo import Repo, RepoError, git
 
 
@@ -20,10 +20,10 @@ def _policy(repo: Repo, ref: str | None) -> policy.Policy:
         if ref.startswith("-"):
             raise policy.PolicyError("--policy-ref must be a branch, tag or commit")
         git(repo.root, "rev-parse", "--verify", f"{ref}^{{commit}}")
-        listed = git(repo.root, "ls-tree", "--name-only", ref, policy.POLICY_FILE).decode().strip()
-        if not listed:
+        repo.base = ref
+        text = repo.at_base(policy.POLICY_FILE)
+        if text is None:
             return policy.Policy(source=f"defaults ({ref} has no {policy.POLICY_FILE})")
-        text = git(repo.root, "show", f"{ref}:{policy.POLICY_FILE}").decode()
         return policy.parse(text, f"{ref}:{policy.POLICY_FILE}", NAMES)
     path = repo.root / policy.POLICY_FILE
     return policy.parse(path.read_text(), policy.POLICY_FILE, NAMES) if path.is_file() else policy.Policy()
@@ -39,7 +39,10 @@ def scan(args) -> int:
         raise policy.PolicyError(f"unknown engine; choose from {', '.join(NAMES)}")
     results = [run_engine(e(), repo) for e in ENGINES if e.name in chosen]
     drop_duplicates(results)
+    if repo.too_large():
+        results.append(EngineResult("files", OK, version="built-in", findings=repo.too_large()))
     notes = policy.apply(rules, results)
+    policy.mark_unread(results)
     outcome = policy.verdict(rules, results)
     when = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     data = report.evidence(repo, results, rules, outcome, notes, when, partial=set(chosen) != set(NAMES) or args.staged)
@@ -87,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--only", metavar="ENGINES", help=f"comma-separated: {','.join(NAMES)}")
     p.add_argument("--staged", action="store_true", help="scan only staged content, for a pre-commit hook")
     p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"])
-    p.add_argument("--policy-ref", metavar="REF", help="read .uss.toml from this commit, so a pull request cannot weaken it")
+    p.add_argument("--policy-ref", metavar="REF", help="read .uss.toml and the MCP lock from this commit, so a pull request cannot weaken them")
     p.add_argument("--json", metavar="FILE", help="write the evidence record; - for stdout")
     p.add_argument("--sarif", metavar="FILE")
     p.set_defaults(run=scan)
