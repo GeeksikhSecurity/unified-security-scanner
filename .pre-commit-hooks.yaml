@@ -1,0 +1,6 @@
+- id: uss-staged-secrets
+  name: Block staged secrets
+  entry: uss scan --staged --only secrets
+  language: python
+  pass_filenames: false
+  always_run: true

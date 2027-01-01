@@ -5,6 +5,37 @@ All notable changes to the Unified Security Scanner will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 3.0.0 alpha
+
+A rewrite in Python. It shares no code with earlier versions, so there is no upgrade path:
+remove the old setup and follow the [README](README.md).
+
+### Added
+- Every engine must find a planted problem before its result counts. A missing, crashed or blind
+  required check gives `INCOMPLETE` (exit code 2), never a pass.
+- Built-in checks for secrets, CI steps that cannot fail, AWS trust policies, MCP tools and skills, and basic repo files.
+- Gitleaks, Opengrep, OSV-Scanner and zizmor, pinned by version and SHA-256.
+- A GitHub Action, a commit hook, SARIF and JSON reports, a multi-repo summary and an AI-DLC gate check.
+- Accepted risks in `.uss.toml`, each with a reason, an owner and an expiry.
+- A lock file for reviewed MCP tools.
+
+### Changed
+- The command is now `uss`, and it needs Python 3.11 and Git 2.31 or later.
+- `.uss.toml` replaces `.securityrc.json`.
+
+### Removed
+- All earlier TypeScript code, rules and documentation, and the npm package files.
+- Technical debt tracking and false-positive scoring.
+
+### Security
+- Pull requests are judged by the policy and MCP lock on their base commit, so they cannot approve their own changes.
+- A file that cannot be read in full makes the scan incomplete, unless that file is an accepted risk.
+- A scanned folder's own Git settings cannot run programs.
+
+## 2.0.0
+
+Changes in this version were not recorded here.
+
 ## [1.0.0] - 2024-10-06
 
 ### Added
@@ -31,39 +62,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Security policy and vulnerability reporting guidelines
 - Contributing guidelines for developers
 - Code of conduct for community participation
-
-## [Unreleased]
-
-### Planned
-- **Additional Language Support**: Python, Java, Go scanner integrations
-- **Machine Learning FP Reduction**: Advanced ML models for context-aware filtering
-- **Dashboard UI**: Web-based dashboard for scan result visualization
-- **Policy as Code**: GitOps-style security policy management
-- **SBOM Generation**: Software Bill of Materials output format
-- **Container Scanning**: Docker image vulnerability detection
-
----
-
-## Release Notes Format
-
-### Added
-- New features and capabilities
-
-### Changed
-- Changes in existing functionality
-
-### Deprecated
-- Soon-to-be removed features
-
-### Removed
-- Removed features
-
-### Fixed
-- Bug fixes
-
-### Security
-- Security vulnerability fixes and improvements
-
----
-
-For detailed commit history, see [GitHub Releases](https://github.com/yourusername/unified-security-scanner/releases).

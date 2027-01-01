@@ -2,136 +2,64 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
+  schedule:
+    - cron: '23 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
-    name: Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [18, 20]
+        python: ['3.11', '3.12', '3.13']
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: ${{ matrix.node-version }}
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Run tests
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        if: matrix.node-version == 20
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          files: ./coverage/lcov.info
+          python-version: ${{ matrix.python }}
+      - name: Install pinned scanners
+        run: tools/install.sh "$RUNNER_TEMP/tools"
+      - name: Every engine must find its planted sample
+        run: PATH="$RUNNER_TEMP/tools:$PATH" python3 -m uss selftest
+      - name: Tests
+        env:
+          USS_REQUIRE_TOOLS: '1'
+        run: PATH="$RUNNER_TEMP/tools:$PATH" python3 -m unittest discover -s tests -v
 
-  security:
-    name: Security Scan
-    runs-on: ubuntu-latest
+  self-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
-      security-events: write
       contents: read
-      pull-requests: write
+      security-events: write # upload SARIF
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-
-      - uses: actions/setup-node@v4
+      - id: uss
+        uses: ./
         with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build scanner
-        run: npm run build || echo "Build not configured"
-
-      - name: Install external scanners
-        run: |
-          # Install TruffleHog
-          curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin
-          
-          # Install Semgrep
-          python3 -m pip install semgrep
-
-      - name: Run comprehensive security scan
-        run: |
-          mkdir -p reports
-          echo "Security scan placeholder"
-          echo '{}' > reports/results.json
-          echo '{}' > reports/results.sarif
-        continue-on-error: true
-
-      - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@v3
+          policy-ref: ${{ github.event.pull_request.base.sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          sarif_file: reports/results.sarif
-
-      - name: Upload scan reports
-        uses: actions/upload-artifact@v4
-        if: always()
+          name: evidence
+          path: ${{ steps.uss.outputs.evidence }}
+          if-no-files-found: error
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
-          name: security-scan-reports-${{ github.sha }}
-          path: reports/
-          retention-days: 30
-
-      - name: Comment PR with scan results
-        if: github.event_name == 'pull_request' && always()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            try {
-              const results = JSON.parse(fs.readFileSync('reports/results.json', 'utf8'));
-              const critical = results.findings.filter(f => f.severity === 'CRITICAL').length;
-              const high = results.findings.filter(f => f.severity === 'HIGH').length;
-              const medium = results.findings.filter(f => f.severity === 'MEDIUM').length;
-              const low = results.findings.filter(f => f.severity === 'LOW').length;
-              const suppressed = results.suppressed ? results.suppressed.length : 0;
-              
-              const body = `## 🔒 Security Scan Results
-              
-              | Severity | Count |
-              |----------|-------|
-              | 🔴 Critical | ${critical} |
-              | 🟠 High | ${high} |
-              | 🟡 Medium | ${medium} |
-              | ⚪ Low | ${low} |
-              | 📝 Suppressed | ${suppressed} |
-              
-              ${critical > 0 ? '⛔ **Critical vulnerabilities found!** Immediate action required.' : high > 0 ? '⚠️ **High severity findings detected.** Review and fix before merging.' : '✅ **No critical issues found**'}
-              
-              📊 **Scan Summary:**
-              - Files scanned: ${results.filesScanned || 'N/A'}
-              - Lines of code: ${results.linesOfCode || 'N/A'}
-              - Scan duration: ${results.duration ? results.duration.toFixed(2) + 's' : 'N/A'}
-              
-              View detailed results in the [Security tab](https://github.com/${{ github.repository }}/security/code-scanning).`;
-              
-              github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: body
-              });
-            } catch (error) {
-              console.log('Could not read scan results:', error.message);
-              github.rest.issues.createComment({
-                issue_number: context.issue.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                body: '## 🔒 Security Scan Results\n\n❌ **Scan failed to complete.** Check the workflow logs for details.'
-              });
-            }
+          sarif_file: ${{ steps.uss.outputs.sarif }}

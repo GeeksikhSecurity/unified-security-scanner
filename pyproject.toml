@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unified-security-scanner"
+description = "Runs security checks on a repository and proves that they ran"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+uss = "uss.cli:main"
+
+[project.urls]
+Repository = "https://github.com/GeeksikhSecurity/unified-security-scanner"
+
+[tool.setuptools]
+packages = ["uss", "uss.engines"]
+package-data = { uss = ["rules/*.yaml"] }
+
+[tool.setuptools.dynamic]
+version = { attr = "uss.__version__" }

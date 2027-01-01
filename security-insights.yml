@@ -1,0 +1,76 @@
+# Format: https://github.com/ossf/security-insights-spec (2.1.0)
+header:
+  schema-version: 2.1.0
+  last-updated: '2027-01-01'
+  last-reviewed: '2026-09-23'
+  url: 'https://github.com/GeeksikhSecurity/unified-security-scanner'
+project:
+  name: Unified Security Scanner
+  administrators:
+    - name: GeeksikhSecurity
+      primary: true
+      email: security@geeksikh.com
+      social: 'https://github.com/GeeksikhSecurity'
+  repositories:
+    - name: unified-security-scanner
+      comment: The scanner, its GitHub Action and its documentation.
+      url: 'https://github.com/GeeksikhSecurity/unified-security-scanner'
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    security-policy: 'https://github.com/GeeksikhSecurity/unified-security-scanner/blob/main/SECURITY.md'
+    contact:
+      name: GeeksikhSecurity
+      primary: true
+      email: security@geeksikh.com
+repository:
+  status: active
+  url: 'https://github.com/GeeksikhSecurity/unified-security-scanner'
+  accepts-change-request: true
+  accepts-automated-change-request: false
+  bug-fixes-only: false
+  core-team:
+    - name: GeeksikhSecurity
+      primary: true
+      social: 'https://github.com/GeeksikhSecurity'
+  license:
+    url: 'https://github.com/GeeksikhSecurity/unified-security-scanner/blob/main/LICENSE'
+    expression: MIT
+  documentation:
+    contributing-guide: 'https://github.com/GeeksikhSecurity/unified-security-scanner/blob/main/CONTRIBUTING.md'
+    security-policy: 'https://github.com/GeeksikhSecurity/unified-security-scanner/blob/main/SECURITY.md'
+  security:
+    assessments:
+      self:
+        comment: No self-assessment or threat model has been published yet.
+    tools:
+      - name: 'CodeQL'
+        type: SAST
+        rulesets:
+          - security-extended
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: 'codeql.yml checks Python and Actions on pull requests, pushes to main and weekly. Tool homepage: https://github.com/github/codeql-action'
+      - name: 'Unified Security Scanner'
+        type: other
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: 'This project scans itself in ci.yml, on pull requests, pushes to main and weekly. It runs Gitleaks, Opengrep, OSV-Scanner and zizmor with its built-in checks.'
+      - name: 'OpenSSF Scorecard'
+        type: other
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: 'scorecard.yml runs on pushes to main and weekly, not on pull requests. Scorecard type is ''other'' — the security-insights-spec tool-type enum (SCA/SAST/container/secret/fuzzing/other) has no ''scorecard'' value. Tool homepage: https://github.com/ossf/scorecard'
