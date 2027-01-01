@@ -44,7 +44,7 @@ If you pin the action to a commit SHA, update the pin to get a fix.
 When using the Unified Security Scanner:
 
 1. **Pin it**: Use a full commit SHA for the action, and update it regularly
-2. **Protect the policy**: Keep the base commit as the `policy-ref` (the default on pull requests), so a change cannot loosen its own checks
+2. **Protect the policy**: On your own CI, pass the base commit as `--policy-ref` (the action does this on pull requests), so a change cannot loosen its own checks
 3. **Make it required**: A check that is not required only advises
 4. **Treat exit code 2 as a failure**: The scan was incomplete, so it is not a clean result
 5. **Protect the reports**: Matched secrets are left out, but reports still show where weaknesses are

@@ -50,6 +50,11 @@ class External:
         except json.JSONDecodeError as err:
             raise RuntimeError(f"{self.binary} did not return valid JSON") from err
 
+    def _rows(self, data) -> list:
+        if not isinstance(data, list):
+            raise RuntimeError(f"{self.binary} did not return a list of results")
+        return data
+
     def selftest(self) -> None:
         out = self._run(["--version"] if self.binary != "gitleaks" else ["version"], Path.cwd())
         text = (out.stdout or out.stderr).decode(errors="replace").strip().splitlines()
@@ -99,7 +104,7 @@ class Gitleaks(External):
             Finding(f"secret-gitleaks-{r['RuleID']}", "medium" if r["RuleID"] == "generic-api-key" else "critical",
                     _relative(r["File"], root), r["StartLine"], "Possible credential. Revoke it at the provider, then remove it.",
                     columns=(r["StartColumn"], r["EndColumn"]))
-            for r in self._json(proc.stdout)
+            for r in self._rows(self._json(proc.stdout))
         ]
 
 
@@ -171,7 +176,7 @@ class Osv(External):
         # 1 means vulnerabilities were found. Anything else, such as 127 for no network, is an error.
         proc = self._run(["scan", "source", "-r", "--no-ignore", "--allow-no-lockfiles", "--format=json", "."], root, ok=(0, 1))
         out = []
-        for result in self._json(proc.stdout)["results"]:
+        for result in self._rows(self._json(proc.stdout)["results"]):
             path = _relative(result["source"]["path"], root)
             for package in result["packages"]:
                 info, vulns = package["package"], {v["id"]: v for v in package.get("vulnerabilities", [])}

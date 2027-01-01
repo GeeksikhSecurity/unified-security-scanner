@@ -7,7 +7,6 @@ repository and workflow can use it. Only JSON policy files are read.
 from __future__ import annotations
 
 import json
-import re
 
 from ..model import Finding, SelfTestFailed
 
@@ -46,7 +45,15 @@ def _values(statement: dict, claim: str) -> list[str]:
 
 def _covers(pattern: str, action: str) -> bool:
     """IAM patterns: * is any text and ? is any one character."""
-    return bool(re.fullmatch("".join({"*": ".*", "?": "."}.get(c, re.escape(c)) for c in pattern), action, re.I))
+    reached = {0}  # how much of the action each part of the pattern can cover
+    for c in pattern.lower():
+        if c == "*":
+            reached = set(range(min(reached), len(action) + 1))
+        else:
+            reached = {i + 1 for i in reached if i < len(action) and c in ("?", action[i].lower())}
+        if not reached:
+            return False
+    return len(action) in reached
 
 
 def _too_wide(subject: str) -> bool:

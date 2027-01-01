@@ -18,10 +18,8 @@ SCANNERS = re.compile(
 MASK = re.compile(r"\|\|\s*(true|echo\b|:|exit 0)")
 FAKE = re.compile(r"""echo\s+(['"])\s*(\{\s*\}|\[\s*\])\s*\1\s*>\s*\S*(sarif|result|scan|audit)\S*""", re.I)
 BRACE_GLOB = re.compile(r"""--(?:include|exclude)=?\s*(['"])[^'"]*\{[^}'"]*,[^}'"]*\}[^'"]*\1""")
-PIPE_SHELL = re.compile(
-    r"\b(curl|wget)\b[^|\n]*\|\s*"
-    r"(?:sudo\s+(?:-\S+\s+(?:[^-\s|=][^\s|=]*\s+)?|\w+=\S*\s+)*)?"  # sudo with options, such as -u root
-    r"(?:(?:\S*/)?env\s+)?(?:\S*/)?(ba|z|da)?sh\b")
+OPTIONS = r"(?:-\S+\s+(?:[^-\s|=][^\s|=]*\s+)?|\w+=\S*\s+)*"  # such as -u root, -i or NAME=value
+PIPE_SHELL = re.compile(rf"\b(curl|wget)\b[^|\n]*\|\s*(?:sudo\s+{OPTIONS})?(?:(?:\S*/)?env\s+{OPTIONS})?(?:\S*/)?(ba|z|da)?sh\b")
 QUOTED_ECHO = re.compile(r"""\becho\s+(?:"[^"$`]*"|'[^']*')""")  # text that is printed, not run
 NEVER_FAILS = r"continue-on-error:\s*(?:true\b|\$\{\{\s*true\s*\}\})"
 NPX = re.compile(r"(?:^|[\s;&|(])(npx|bunx|pnpm dlx|yarn dlx)\s+((?:-{1,2}[\w-]+(?:=\S+)?\s+)*)(@?[\w./-]+)(@[\w.^~-]+)?")
@@ -65,13 +63,17 @@ def _steps(lines: list[str]) -> list[tuple[int, list[str]]]:
     return out
 
 
+def _jobs_line(lines: list[str]) -> int | None:
+    return next((i for i, line in enumerate(lines) if re.match(r"""['"]?jobs['"]?\s*:""", line)), None)
+
+
 def _jobs(lines: list[str]) -> list[tuple[int, list[str]]] | None:
     """Each job with the line it starts on, or None when they are written inline."""
-    top = next((i for i, line in enumerate(lines) if re.match(r"""['"]?jobs['"]?\s*:""", line)), None)
+    top = _jobs_line(lines)
     if top is None:
         return []
     inline = re.sub(r"\s#.*$", "", lines[top]).partition(":")[2].strip()
-    if inline:
+    if inline and not re.fullmatch(r"&\S+", inline):
         return [] if re.fullmatch(r"\{\s*\}|null|~", inline) else None
     end = next((i for i in range(top + 1, len(lines)) if lines[i].strip() and not _indent(lines[i])), len(lines))
     body = [i for i in range(top + 1, end) if lines[i].strip()]
@@ -115,6 +117,9 @@ def check(text: str, path: str, npm_names: set[str]) -> list[Finding]:
     jobs = _jobs(lines)
     if "/workflows/" in path and jobs == []:
         out.append(Finding("pipeline-empty-workflow", "high", path, 1, "This workflow has no jobs, so it checks nothing."))
+    short = _jobs_line(lines) if jobs is None else next((s for s, b in jobs if re.search(r":\s*\{", b[0])), None)
+    if "/workflows/" in path and short is not None:
+        add("pipeline-unread", "medium", short, "Jobs written in braces on one line are not checked. Write them as an indented block.")
     for start, block in jobs or []:
         inner = [line for line in block[1:] if line.strip()]
         setting = next((i for i, line in enumerate(block) if inner and _indent(line) == _indent(inner[0])

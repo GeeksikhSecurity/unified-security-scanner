@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import secrets
 import subprocess
+import threading
 from pathlib import Path
 
 from .model import Finding
 
 MAX_BYTES = 20_000_000
+TIMEOUT = 120
 # Files that would let the scanned repo silence an external scanner.
 # Accepted risks belong in .uss.toml, where they need an owner and an expiry.
 SCANNER_CONFIG = {
@@ -34,7 +36,10 @@ def git(root: Path, *args: str, settings: tuple[tuple[str, str], ...] = (), limi
     command = ["git", "-C", str(root), *args]
     if limit >= 0:
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as part:
+            timer = threading.Timer(TIMEOUT, part.kill)
+            timer.start()
             data = part.stdout.read(limit)
+            timer.cancel()
             if len(data) == limit:
                 part.kill()
                 return data
@@ -42,7 +47,7 @@ def git(root: Path, *args: str, settings: tuple[tuple[str, str], ...] = (), limi
             raise RepoError(f"git {args[0]} failed")
         return data
     try:
-        proc = subprocess.run(command, capture_output=True, timeout=120, env=env)
+        proc = subprocess.run(command, capture_output=True, timeout=TIMEOUT, env=env)
     except subprocess.TimeoutExpired as err:
         raise RepoError(f"git {args[0]} took too long") from err
     if proc.returncode:
@@ -152,7 +157,10 @@ class Repo:
         """A file as it is in the index, or None if it is not there."""
         if not git(self.root, "ls-files", "--cached", "--", name).strip():
             return None
-        return git(self.root, "cat-file", "blob", f":0:{name}").decode()
+        data = git(self.root, "cat-file", "blob", f":0:{name}", limit=MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise RepoError(f"{name} is too large to read")
+        return data.decode()
 
     def names(self, *suffixes: str) -> list[str]:
         return [n for n in self._files if not suffixes or n.endswith(suffixes)]

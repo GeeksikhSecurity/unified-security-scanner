@@ -16,7 +16,7 @@ ERROR = "error"
 COVERED = (OK, NOT_APPLICABLE)
 
 # Rules that report a file the engine could not read in full.
-UNREAD = ("file-unread", "code-unread", "trust-unread")
+UNREAD = ("file-unread", "code-unread", "trust-unread", "pipeline-unread")
 
 
 class ToolMissing(Exception):

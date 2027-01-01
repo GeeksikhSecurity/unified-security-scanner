@@ -37,8 +37,8 @@ def scan(args) -> int:
     repo = Repo(args.path, staged=args.staged)
     rules = _policy(repo, args.policy_ref)
     if args.fail_on:
-        if args.policy_ref and not at_least(rules.fail_on, args.fail_on):
-            raise policy.PolicyError(f"--fail-on {args.fail_on} is weaker than the {rules.fail_on} set in {args.policy_ref}")
+        if (args.policy_ref or args.staged) and not at_least(rules.fail_on, args.fail_on):
+            raise policy.PolicyError(f"--fail-on {args.fail_on} is weaker than the {rules.fail_on} set by the policy")
         rules.fail_on = args.fail_on
     chosen = args.only.split(",") if args.only else list(NAMES)
     if set(chosen) - set(NAMES):
@@ -77,8 +77,9 @@ def lock(args) -> int:
     repo = Repo(args.path)
     tools, findings = collect(repo)
     unread = [f.path for f in findings if f.rule == "mcp-unparsed-file"]
+    unread += [f.path for f in repo.too_large() if f.path.endswith((".py", ".ts", ".js", ".mjs", ".tsx"))]
     if unread:
-        raise policy.PolicyError(f"cannot lock the tools, because {unread[0]} could not be parsed")
+        raise policy.PolicyError(f"cannot lock the tools, because {unread[0]} could not be read")
     (repo.root / LOCK_FILE).write_text(build_lock(tools))
     print(f"Locked {len(tools)} tool definitions in {LOCK_FILE}. Review the change before you commit it.")
     return 0

@@ -43,7 +43,7 @@ jobs:
 ```
 
 On a pull request the policy and the MCP lock are read from the base commit, so the
-change cannot loosen the gate that judges it. Set `policy-ref` to use another commit. Make the job a required check, or it only advises.
+change cannot loosen the gate that judges it. For other events, set `policy-ref` to choose the commit. Make the job a required check, or it only advises.
 
 ## Use it on your machine
 
@@ -93,7 +93,7 @@ To approve it, first merge an entry for `mcp-tool-changed` or `mcp-tool-unreview
 with the tool's file as the path. Then merge the tool with its updated lock.
 
 A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-unread`
-(syntax not understood), `trust-unread` (invalid JSON) or `file-unread` (text over 20 MB) for that path.
+(syntax not understood), `trust-unread` (invalid JSON), `pipeline-unread` (workflow jobs written in braces) or `file-unread` (text over 20 MB) for that path.
 
 ## Fit with an AI development lifecycle
 
@@ -112,6 +112,7 @@ A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-u
   may be reported as an uncommitted change.
 - `mcp` follows a tool's arguments through simple assignments inside one Python
   function. It misses flaws that cross functions, allows a tool that runs the SQL it is given, and does not check TypeScript tool code.
+  A path check counts when it comes before the file is used and decides something. Whether it covers every route is not proved.
 - `code` has a small rule set. Keep CodeQL on for public repos.
 - Text rules for poisoned descriptions catch known wording, not every attack.
 - Parameter descriptions held in a separate Python class are not checked for poisoned text.

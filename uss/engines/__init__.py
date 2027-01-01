@@ -44,11 +44,12 @@ def run_engine(engine, repo=None) -> EngineResult:
 
 def drop_duplicates(results: list[EngineResult]) -> None:
     """Both secret engines often see the same secret. Keep the more specific one."""
-    built_in = [f for r in results if r.name == Secrets.name for f in r.findings]
+    built_in: dict = {}
+    for f in (f for r in results if r.name == Secrets.name for f in r.findings):
+        built_in.setdefault((f.path, f.line), []).append(f.columns)
 
     def seen(f) -> bool:
-        return any((b.path, b.line) == (f.path, f.line) and b.columns[0] <= f.columns[1] and f.columns[0] <= b.columns[1]
-                   for b in built_in)
+        return any(start <= f.columns[1] and f.columns[0] <= end for start, end in built_in.get((f.path, f.line), []))
 
     for r in results:
         if r.name == Gitleaks.name:

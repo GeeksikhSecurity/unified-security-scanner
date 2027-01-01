@@ -182,7 +182,7 @@ def check_text(tool: Tool) -> list[Finding]:
 
 # --- unsafe handlers -------------------------------------------------------
 
-FILE_CALLS = {"open", "read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmtree", "listdir", "iterdir"}
+FILE_CALLS = {"open", "read_text", "read_bytes", "write_text", "write_bytes", "unlink", "remove", "rmtree", "listdir", "iterdir"}
 
 
 def _names(node) -> set[str]:
@@ -210,22 +210,48 @@ def _assignments(func) -> list[tuple[set[str], ast.AST]]:
     return out
 
 
-def _checked_names(func, assignments, tainted: set[str]) -> set[str]:
-    """Names whose path is tested to stay inside a folder. A test whose answer is thrown away does not count."""
-    ignored = {id(n.value) for n in ast.walk(func) if isinstance(n, ast.Expr)}
-    checked = set()
+def _used_tests(func, assignments) -> dict[int, int]:
+    """Every node whose answer decides something, with the line of that decision."""
+    tests = []
+    for node in ast.walk(func):
+        if isinstance(node, (ast.If, ast.While, ast.IfExp, ast.Assert)):
+            tests.append((node.lineno, node.test))
+        elif isinstance(node, ast.comprehension):
+            tests += [(test.lineno, test) for test in node.ifs]
+    used = {id(n): line for line, test in tests for n in ast.walk(test)}
+    decided = {name: line for line, test in reversed(tests) for name in _names(test)}
+    for targets, value in assignments:  # ok = path.is_relative_to(ROOT), then if not ok
+        if targets & decided.keys():
+            line = min(decided[t] for t in targets & decided.keys())
+            used |= {id(n): line for n in ast.walk(value) if id(n) not in used}
+    return used
+
+
+def _checked_names(func, assignments, tainted: set[str]) -> dict[str, int]:
+    """Names whose path is tested to stay inside a folder, with the line from which that holds."""
+    used, checked = _used_tests(func, assignments), {}
+
+    def add(names, line: int) -> None:
+        for name in names & tainted:
+            checked[name] = min(line, checked.get(name, line))
+
     for call in (n for n in ast.walk(func) if isinstance(n, ast.Call)):
         name = _callee(call)[1]
-        if name == "commonpath" and id(call) not in ignored:
-            checked |= set().union(*map(_names, call.args))
-        elif name == "relative_to" or name == "is_relative_to" and id(call) not in ignored:  # relative_to raises by itself
-            checked |= _names(call.func)
-    checked &= tainted
+        if name == "relative_to":  # raises by itself
+            add(_names(call.func), call.lineno)
+        elif name == "is_relative_to" and id(call) in used:
+            add(_names(call.func), used[id(call)])
+        elif name == "commonpath" and id(call) in used:
+            add(set().union(*map(_names, call.args)), used[id(call)])
     # safe = target.resolve(); testing safe also covers target, and names made only from tested ones.
-    checked |= set().union(*(_names(value) & tainted for targets, value in assignments if targets & checked))
+    for targets, value in assignments:
+        if targets & checked.keys():
+            add(_names(value), min(checked[t] for t in targets & checked.keys()))
     for _ in range(4):
-        checked |= set().union(*(targets for targets, value in assignments
-                                 if _names(value) & tainted and _names(value) & tainted <= checked))
+        for targets, value in assignments:
+            sources = _names(value) & tainted
+            if sources and sources <= checked.keys():
+                add(targets, max(checked[n] for n in sources))
     return checked
 
 
@@ -270,11 +296,12 @@ def check_handler(func, tool: Tool) -> list[Finding]:
             query = call.args[0]
             if _names(query) & built or _builds_text(query) and _names(query) & tainted:
                 add("mcp-sql-injection", "critical", call.lineno, "an argument is built into a SQL statement.")
-        if name in FILE_CALLS:
+        if name in FILE_CALLS and not (name == "remove" and owner != "os"):  # not list.remove
             chosen = [*call.args[:1], *(k.value for k in call.keywords if k.arg in {"file", "path"})]
-            subject = set().union(*map(_names, chosen)) if name in {"open", "listdir", "rmtree"} and owner in {"", "os", "shutil"} \
+            subject = set().union(*map(_names, chosen)) \
+                if name in {"open", "listdir", "rmtree", "unlink", "remove"} and owner in {"", "os", "shutil"} \
                 else (_names(call.func.value) if isinstance(call.func, ast.Attribute) else set())
-            if subject & tainted - checked:
+            if any(call.lineno < checked.get(n, call.lineno + 1) for n in subject & tainted):
                 add("mcp-path-traversal", "high", call.lineno,
                     "an argument chooses a file path with no check that it stays inside the root.")
     return out

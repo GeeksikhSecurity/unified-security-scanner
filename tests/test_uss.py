@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,6 +87,9 @@ class SecretTests(TempRepo):
         self.assertEqual(self.uss(*scan)[0], 1)
         self.git("add", ".")
         self.assertEqual(self.uss(*scan)[0], 0)
+        self.write(".uss.toml", 'fail_on = "medium"\n')
+        self.git("add", ".")
+        self.assertEqual(self.uss(*scan, "--fail-on", "critical")[0], 2)
 
     def test_a_large_staged_file_is_not_read_in_full(self):
         self.git("init", "-q")
@@ -94,6 +98,16 @@ class SecretTests(TempRepo):
         with mock.patch.object(repo_module, "MAX_BYTES", 1000):
             repo = Repo(self.dir, staged=True)
         self.assertEqual(rules(repo.too_large()), {"file-unread"})
+        with mock.patch.object(repo_module, "MAX_BYTES", 1000), self.assertRaises(RepoError):
+            repo.staged_text("a.txt")
+
+    def test_a_staged_read_that_hangs_is_stopped(self):
+        hang = [sys.executable, "-c", "import time; time.sleep(30)"]
+        popen = subprocess.Popen
+        with mock.patch.object(repo_module, "TIMEOUT", 0.2), \
+                mock.patch.object(repo_module.subprocess, "Popen", lambda _, **rest: popen(hang, **rest)), \
+                self.assertRaises(RepoError):
+            repo_module.git(self.dir, "cat-file", limit=10)
 
     def test_documented_placeholders_are_ignored(self):
         text = "AKIAIOSFODNN7" + "EXAMPLE\n" + "sk-" + "x" * 48 + "\n-----BEGIN PRIVATE" + " KEY-----"
@@ -276,11 +290,16 @@ class McpTests(unittest.TestCase):
                 self.assertEqual(self.handler(body), set())
 
     def test_a_path_check_must_be_used_and_cover_the_path(self):
-        for body in ("open(file=name)", "p = ROOT / name\nif OTHER.is_relative_to(ROOT): pass\nreturn p.read_text()",
+        for body in ("open(file=name)", "os.unlink(name)", "os.remove(name)",
+                     "ok = Path(name).is_relative_to(ROOT)\nreturn open(name).read()",
+                     "data = open(name).read()\nif not Path(name).is_relative_to(ROOT): raise ValueError\nreturn data",
+                     "p = ROOT / name\nif OTHER.is_relative_to(ROOT): pass\nreturn p.read_text()",
                      "p = ROOT / name\np.is_relative_to(ROOT)\nreturn p.read_text()"):
             with self.subTest(body):
                 self.assertIn("mcp-path-traversal", self.handler(body))
         for body in ("p = (ROOT / name).resolve()\np.relative_to(ROOT)\nreturn p.read_text()",
+                     "p = ROOT / name\nok = p.is_relative_to(ROOT)\nif not ok: raise ValueError\nreturn p.read_text()",
+                     "p = ROOT / name\nreturn (p.read_text()\n        if p.is_relative_to(ROOT) else '')", "names.remove(name)",
                      "p = ROOT / name\nsafe = p.resolve()\nif not safe.is_relative_to(ROOT): raise ValueError\nreturn p.read_text()",
                      "p = os.path.realpath(name)\nif os.path.commonpath([ROOT, p]) != ROOT: raise ValueError\nq = p + '.txt'\nreturn open(q).read()"):
             with self.subTest(body):
@@ -299,6 +318,9 @@ class McpTests(unittest.TestCase):
             Path(tmp, "s.py").write_text("@mcp.tool()\ndef (((:\n")
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["lock", tmp]), 2)
+            Path(tmp, "s.py").write_text("#" * 2000)
+            with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(repo_module, "MAX_BYTES", 1000):
+                self.assertEqual(main(["lock", tmp]), 2)
             self.assertFalse(Path(tmp, mcp.LOCK_FILE).exists())
 
 
@@ -309,7 +331,7 @@ class PipelineGapTests(TempRepo):
         return rules(pipeline.Pipeline().scan(Repo(self.dir)))
 
     def test_downloads_piped_to_any_shell(self):
-        for shell in ("/bin/bash", "sudo -E bash", "sudo -u root /usr/bin/bash -s", "/usr/bin/env bash", "sudo A=1 sh"):
+        for shell in ("/bin/bash", "sudo -E bash", "sudo -u root /usr/bin/bash -s", "/usr/bin/env bash", "env -i bash", "env A=1 /bin/sh", "sudo env -u A bash", "sudo A=1 sh"):
             with self.subTest(shell):
                 self.assertIn("pipeline-remote-script", self.found(f"      - run: curl https://x | {shell}\n"))
         self.assertEqual(self.found("      - run: curl https://x | sudo tee /etc/apt/x.list\n"), set())
@@ -325,7 +347,9 @@ class PipelineGapTests(TempRepo):
         for jobs in ("jobs: {}", "jobs:", "jobs: # later", "name: x"):
             with self.subTest(jobs):
                 self.assertEqual(self.found(jobs=jobs), {"pipeline-empty-workflow"})
-        self.assertEqual(self.found(jobs="jobs: {a: {runs-on: x}}"), set())
+        for jobs in ("jobs: {a: {runs-on: x}}", "jobs:\n  a: {continue-on-error: true, steps: [{run: npm audit}]}"):
+            self.assertEqual(self.found(jobs=jobs), {"pipeline-unread"})
+        self.assertEqual(self.found(jobs="jobs: &all\n  a:\n    runs-on: x"), set())
 
     def test_a_security_job_that_may_fail(self):
         step = "      - run: npm audit\n"
@@ -350,6 +374,7 @@ class TrustGapTests(unittest.TestCase):
 
     def test_wildcards(self):
         self.assertEqual(self.policy("sts:AssumeRoleWithWebIdentity"), set())
+        self.assertFalse(trust._covers("*?" * 15 + "!", trust.ACTION))
         for action in ("sts:AssumeRole*", "sts:AssumeRoleWithWebIdentit?", ["sts:TagSession", "*"]):
             self.assertEqual(self.policy(action, "sts.amazonaws.co?"), {"trust-no-audience"}, action)
         self.assertEqual(self.policy("sts:AssumeRole", "*"), set())
@@ -703,11 +728,9 @@ class ToolTests(TempRepo):
 
     def test_empty_tool_output_is_an_error(self):
         for tool in (external.Gitleaks(), external.Osv()):
-            for raw in (b"", b"{}"):
-                if (tool.name, raw) == ("gitleaks", b"{}"):
-                    continue
+            for raw in (b"", b"{}", b"null", b'{"results": {}}'):
                 done = subprocess.CompletedProcess([], 0, raw, b"")
-                with self.subTest(tool.name), mock.patch.object(tool, "_run", return_value=done), self.assertRaises((RuntimeError, KeyError)):
+                with self.subTest(tool.name), mock.patch.object(tool, "_run", return_value=done), self.assertRaises((RuntimeError, KeyError, TypeError)):
                     tool.run(self.dir)
 
     def test_exec_sync_from_require(self):
