@@ -296,7 +296,7 @@ def check_handler(func, tool: Tool) -> list[Finding]:
             query = call.args[0]
             if _names(query) & built or _builds_text(query) and _names(query) & tainted:
                 add("mcp-sql-injection", "critical", call.lineno, "an argument is built into a SQL statement.")
-        if name in FILE_CALLS and not (name == "remove" and owner != "os"):  # not list.remove
+        if name in FILE_CALLS and (name != "remove" or owner == "os" or isinstance(call.func, ast.Name)):  # not list.remove
             chosen = [*call.args[:1], *(k.value for k in call.keywords if k.arg in {"file", "path"})]
             subject = set().union(*map(_names, chosen)) \
                 if name in {"open", "listdir", "rmtree", "unlink", "remove"} and owner in {"", "os", "shutil"} \

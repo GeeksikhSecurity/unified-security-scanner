@@ -290,7 +290,7 @@ class McpTests(unittest.TestCase):
                 self.assertEqual(self.handler(body), set())
 
     def test_a_path_check_must_be_used_and_cover_the_path(self):
-        for body in ("open(file=name)", "os.unlink(name)", "os.remove(name)",
+        for body in ("open(file=name)", "os.unlink(name)", "os.remove(name)", "remove(name)",
                      "ok = Path(name).is_relative_to(ROOT)\nreturn open(name).read()",
                      "data = open(name).read()\nif not Path(name).is_relative_to(ROOT): raise ValueError\nreturn data",
                      "p = ROOT / name\nif OTHER.is_relative_to(ROOT): pass\nreturn p.read_text()",
@@ -299,7 +299,7 @@ class McpTests(unittest.TestCase):
                 self.assertIn("mcp-path-traversal", self.handler(body))
         for body in ("p = (ROOT / name).resolve()\np.relative_to(ROOT)\nreturn p.read_text()",
                      "p = ROOT / name\nok = p.is_relative_to(ROOT)\nif not ok: raise ValueError\nreturn p.read_text()",
-                     "p = ROOT / name\nreturn (p.read_text()\n        if p.is_relative_to(ROOT) else '')", "names.remove(name)",
+                     "p = ROOT / name\nreturn (p.read_text()\n        if p.is_relative_to(ROOT) else '')", "names.remove(name)", "self.items[0].remove(name)",
                      "p = ROOT / name\nsafe = p.resolve()\nif not safe.is_relative_to(ROOT): raise ValueError\nreturn p.read_text()",
                      "p = os.path.realpath(name)\nif os.path.commonpath([ROOT, p]) != ROOT: raise ValueError\nq = p + '.txt'\nreturn open(q).read()"):
             with self.subTest(body):

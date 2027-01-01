@@ -79,7 +79,7 @@ def lock(args) -> int:
     unread = [f.path for f in findings if f.rule == "mcp-unparsed-file"]
     unread += [f.path for f in repo.too_large() if f.path.endswith((".py", ".ts", ".js", ".mjs", ".tsx"))]
     if unread:
-        raise policy.PolicyError(f"cannot lock the tools, because {unread[0]} could not be read")
+        raise policy.PolicyError(f"cannot lock the tools, because {unread[0]} could not be read or parsed")
     (repo.root / LOCK_FILE).write_text(build_lock(tools))
     print(f"Locked {len(tools)} tool definitions in {LOCK_FILE}. Review the change before you commit it.")
     return 0
