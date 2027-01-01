@@ -20,4 +20,7 @@ timeout_seconds: 900
 
 Runs `uss scan` on the whole repository before a person is asked to approve the
 stage. If a required check could not run, the sensor reports that it could not
-run. It never reports a pass.
+run. An incomplete scan is never reported as a pass.
+
+To install it, copy `aidlc-sensor-uss-security.ts` from this folder to `.claude/tools/`
+in the project that uses AI-DLC. The `command` above points there.

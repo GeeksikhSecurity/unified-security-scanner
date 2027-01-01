@@ -9,6 +9,7 @@ import ast
 import hashlib
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass
 
 from ..model import Finding, SelfTestFailed
@@ -181,12 +182,51 @@ def check_text(tool: Tool) -> list[Finding]:
 
 # --- unsafe handlers -------------------------------------------------------
 
-CONTAINMENT = {"is_relative_to", "relative_to", "commonpath"}
 FILE_CALLS = {"open", "read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmtree", "listdir", "iterdir"}
 
 
 def _names(node) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _builds_text(node) -> bool:
+    """True for text put together at run time: "a" + b, "%s" % b, f"{b}" or "{}".format(b)."""
+    def has_text(part) -> bool:
+        return any(isinstance(n, ast.Constant) and isinstance(n.value, str) for n in ast.walk(part))
+    return any(isinstance(n, ast.JoinedStr) or isinstance(n, ast.BinOp) and has_text(n)
+               or isinstance(n, ast.Call) and _callee(n)[1] == "format" and has_text(n.func) for n in ast.walk(node))
+
+
+def _assignments(func) -> list[tuple[set[str], ast.AST]]:
+    """Names and the value each one takes, including += and := and with ... as."""
+    out = []
+    for node in ast.walk(func):
+        if isinstance(node, ast.Assign):
+            out.append((set().union(*map(_names, node.targets)), node.value))
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            out.append((_names(node.target), node.value))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            out += [(_names(i.optional_vars), i.context_expr) for i in node.items if i.optional_vars is not None]
+    return out
+
+
+def _checked_names(func, assignments, tainted: set[str]) -> set[str]:
+    """Names whose path is tested to stay inside a folder. A test whose answer is thrown away does not count."""
+    ignored = {id(n.value) for n in ast.walk(func) if isinstance(n, ast.Expr)}
+    checked = set()
+    for call in (n for n in ast.walk(func) if isinstance(n, ast.Call)):
+        name = _callee(call)[1]
+        if name == "commonpath" and id(call) not in ignored:
+            checked |= set().union(*map(_names, call.args))
+        elif name == "relative_to" or name == "is_relative_to" and id(call) not in ignored:  # relative_to raises by itself
+            checked |= _names(call.func)
+    checked &= tainted
+    # safe = target.resolve(); testing safe also covers target, and names made only from tested ones.
+    checked |= set().union(*(_names(value) & tainted for targets, value in assignments if targets & checked))
+    for _ in range(4):
+        checked |= set().union(*(targets for targets, value in assignments
+                                 if _names(value) & tainted and _names(value) & tainted <= checked))
+    return checked
 
 
 def _callee(call: ast.Call) -> tuple[str, str]:
@@ -199,17 +239,19 @@ def check_handler(func, tool: Tool) -> list[Finding]:
     """Follow the tool's own arguments through simple assignments to a risky call."""
     args = func.args
     tainted = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)} - {"self", "ctx", "context"}
+    assignments = _assignments(func)
+    built: set[str] = set()  # names that hold text put together from an argument
     for _ in range(4):
+        for targets, value in assignments:
+            if _names(value) & tainted:
+                tainted |= targets
+                if _builds_text(value) or _names(value) & built:
+                    built |= targets
         for node in ast.walk(func):
-            if isinstance(node, ast.Assign) and _names(node.value) & tainted:
-                for target in node.targets:
-                    tainted |= _names(target)
-            elif isinstance(node, (ast.With, ast.AsyncWith)):
-                for item in node.items:
-                    if item.optional_vars is not None and _names(item.context_expr) & tainted:
-                        tainted |= _names(item.optional_vars)
+            if isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and _names(node.value) & tainted:
+                built |= _names(node.target)
     calls = [n for n in ast.walk(func) if isinstance(n, ast.Call)]
-    contained = any(_callee(c)[1] in CONTAINMENT for c in calls)
+    checked = _checked_names(func, assignments, tainted)
     out, seen = [], set()
 
     def add(rule: str, severity: str, line: int, message: str) -> None:
@@ -226,18 +268,26 @@ def check_handler(func, tool: Tool) -> list[Finding]:
             add("mcp-command-injection", "critical", call.lineno, "an argument reaches a shell or eval.")
         if name in {"execute", "executemany", "executescript"} and call.args:
             query = call.args[0]
-            if isinstance(query, (ast.JoinedStr, ast.BinOp)) and _names(query) & tainted:
+            if _names(query) & built or _builds_text(query) and _names(query) & tainted:
                 add("mcp-sql-injection", "critical", call.lineno, "an argument is built into a SQL statement.")
-        if name in FILE_CALLS and not contained:
-            subject = set().union(*(_names(v) for v in call.args[:1])) if name in {"open", "listdir", "rmtree"} and owner in {"", "os", "shutil"} \
+        if name in FILE_CALLS:
+            chosen = [*call.args[:1], *(k.value for k in call.keywords if k.arg in {"file", "path"})]
+            subject = set().union(*map(_names, chosen)) if name in {"open", "listdir", "rmtree"} and owner in {"", "os", "shutil"} \
                 else (_names(call.func.value) if isinstance(call.func, ast.Attribute) else set())
-            if subject & tainted:
+            if subject & tainted - checked:
                 add("mcp-path-traversal", "high", call.lineno,
                     "an argument chooses a file path with no check that it stays inside the root.")
     return out
 
 
 # --- client configuration --------------------------------------------------
+
+def _is_local(url: str) -> bool:
+    try:
+        return urllib.parse.urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
+    except ValueError:
+        return False
+
 
 def check_client_config(text: str, path: str) -> list[Finding]:
     try:
@@ -255,7 +305,7 @@ def check_client_config(text: str, path: str) -> list[Finding]:
                 out.append(Finding("mcp-unpinned-server", "high", path, 1,
                                    f"Server '{name}' runs '{package}' without an exact version.", context=name))
         url = str(server.get("url", ""))
-        if url.startswith("http://") and not re.match(r"http://(localhost|127\.0\.0\.1|\[::1\])[:/]?", url):
+        if url.lower().startswith("http://") and not _is_local(url):
             out.append(Finding("mcp-plaintext-server", "high", path, 1, f"Server '{name}' uses plain HTTP.", context=name))
     return out
 

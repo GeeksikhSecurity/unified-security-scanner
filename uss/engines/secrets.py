@@ -20,7 +20,8 @@ PATTERNS: dict[str, str] = {
     "huggingface-token": r"\bhf_[A-Za-z]{34}\b",
     "sendgrid-key": r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
     # Needs key material after the header, so prose that names the header is ignored.
-    "private-key": r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----(?:\\n|\s)+[A-Za-z0-9+/=]{40,}",
+    "private-key": r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----(?:\\n|\s)+"
+                   r"(?:[A-Za-z0-9+/=]{40,}|(?:[A-Za-z0-9+/=]{16,}(?:\\n|\s)+){2}[A-Za-z0-9+/=]{8,})",
 }
 COMPILED = {name: re.compile(p) for name, p in PATTERNS.items()}
 
@@ -60,10 +61,12 @@ def find(text: str, path: str) -> list[Finding]:
             if name != "private-key" and _is_placeholder(match.group(0)):
                 continue
             line = text.count("\n", 0, match.start()) + 1
+            column = match.start() - text.rfind("\n", 0, match.start())
             # The value never leaves this function: not in the message, not hashed.
             out.append(Finding(
                 f"secret-{name}", "critical", path, line,
                 f"Possible {name.replace('-', ' ')}. Revoke it at the provider, then remove it.",
+                columns=(column, column + len(match.group(0))),
             ))
     return out
 

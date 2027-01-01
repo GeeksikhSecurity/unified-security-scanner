@@ -10,6 +10,7 @@ import json
 import re
 
 from ..model import Finding, SelfTestFailed
+from .repo_files import has_lockfile
 
 SCANNERS = re.compile(
     r"\b(npm audit|pip-audit|osv-scanner|gitleaks|trufflehog|semgrep|opengrep|codeql|bandit|trivy|grype|"
@@ -17,7 +18,12 @@ SCANNERS = re.compile(
 MASK = re.compile(r"\|\|\s*(true|echo\b|:|exit 0)")
 FAKE = re.compile(r"""echo\s+(['"])\s*(\{\s*\}|\[\s*\])\s*\1\s*>\s*\S*(sarif|result|scan|audit)\S*""", re.I)
 BRACE_GLOB = re.compile(r"""--(?:include|exclude)=?\s*(['"])[^'"]*\{[^}'"]*,[^}'"]*\}[^'"]*\1""")
-PIPE_SHELL = re.compile(r"\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b")
+PIPE_SHELL = re.compile(
+    r"\b(curl|wget)\b[^|\n]*\|\s*"
+    r"(?:sudo\s+(?:-\S+\s+(?:[^-\s|=][^\s|=]*\s+)?|\w+=\S*\s+)*)?"  # sudo with options, such as -u root
+    r"(?:(?:\S*/)?env\s+)?(?:\S*/)?(ba|z|da)?sh\b")
+QUOTED_ECHO = re.compile(r"""\becho\s+(?:"[^"$`]*"|'[^']*')""")  # text that is printed, not run
+NEVER_FAILS = r"continue-on-error:\s*(?:true\b|\$\{\{\s*true\s*\}\})"
 NPX = re.compile(r"(?:^|[\s;&|(])(npx|bunx|pnpm dlx|yarn dlx)\s+((?:-{1,2}[\w-]+(?:=\S+)?\s+)*)(@?[\w./-]+)(@[\w.^~-]+)?")
 STEP = re.compile(r"^(\s*)-\s+(?:name|uses|run|id|if|env|with|shell|continue-on-error)\s*:")
 GLOBAL_NPM = re.compile(r"\bnpm\s+(?:i|install)\s+(?:-g|--global)\s+(@?[\w./-]+)(@[\w.^~-]+)?")
@@ -26,8 +32,11 @@ EXACT = re.compile(r"^@\d+\.\d+\.\d+")
 
 
 def _npm_names(repo) -> set[str]:
+    """Packages whose version a lockfile holds."""
     names: set[str] = set()
-    for file in repo.names("package.json", "package-lock.json"):
+    for file in repo.names("package.json", "package-lock.json", "npm-shrinkwrap.json"):
+        if file.endswith("package.json") and not has_lockfile(file, repo.names()):
+            continue
         try:
             data = json.loads(repo.text(file))
         except json.JSONDecodeError:
@@ -42,9 +51,32 @@ def _npm_names(repo) -> set[str]:
     return names
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
 def _steps(lines: list[str]) -> list[tuple[int, list[str]]]:
     starts = [i for i, line in enumerate(lines) if STEP.match(line)]
-    return [(s, lines[s:e]) for s, e in zip(starts, starts[1:] + [len(lines)])]
+    out = []
+    for start, end in zip(starts, starts[1:] + [len(lines)]):
+        # The last step of a job ends where the next job begins.
+        stop = next((i for i in range(start + 1, end) if lines[i].strip() and _indent(lines[i]) <= _indent(lines[start])), end)
+        out.append((start, lines[start:stop]))
+    return out
+
+
+def _jobs(lines: list[str]) -> list[tuple[int, list[str]]] | None:
+    """Each job with the line it starts on, or None when they are written inline."""
+    top = next((i for i, line in enumerate(lines) if re.match(r"""['"]?jobs['"]?\s*:""", line)), None)
+    if top is None:
+        return []
+    inline = re.sub(r"\s#.*$", "", lines[top]).partition(":")[2].strip()
+    if inline:
+        return [] if re.fullmatch(r"\{\s*\}|null|~", inline) else None
+    end = next((i for i in range(top + 1, len(lines)) if lines[i].strip() and not _indent(lines[i])), len(lines))
+    body = [i for i in range(top + 1, end) if lines[i].strip()]
+    starts = [i for i in body if _indent(lines[i]) == _indent(lines[body[0]])]
+    return [(s, lines[s:e]) for s, e in zip(starts, starts[1:] + [end])]
 
 
 def check(text: str, path: str, npm_names: set[str]) -> list[Finding]:
@@ -63,7 +95,8 @@ def check(text: str, path: str, npm_names: set[str]) -> list[Finding]:
             add("pipeline-blind-glob", "high", i, "grep does not expand braces inside a quoted glob, so this matches no files.")
         if PIPE_SHELL.search(line):
             add("pipeline-remote-script", "high", i, "Pipes a download into a shell. Download a pinned release and check its checksum.")
-        if SCANNERS.search(line) and MASK.search(line):
+        run = QUOTED_ECHO.sub("echo", line)
+        if SCANNERS.search(run) and MASK.search(run):
             warns = "::warning" in line  # at least visible to a reviewer
             add("pipeline-masked-check", "medium" if warns else "high", i,
                 "The security check's failure is discarded, so it can never block.")
@@ -72,18 +105,25 @@ def check(text: str, path: str, npm_names: set[str]) -> list[Finding]:
                 add("pipeline-unlocked-package", "high", i, f"Installs '{match.group(1)}' without an exact version.")
         for match in NPX.finditer(line):
             package, version = match.group(3), match.group(4) or ""
-            if line.strip().startswith(("echo ", "- run: echo ")) or package in npm_names:
+            if line.strip().startswith(("echo ", "- run: echo ")) or (package in npm_names and not version):
                 continue
             if EXACT.match(version):
                 continue
             add("pipeline-unlocked-package", "high", i,
                 f"Runs '{package}' from the npm registry without a lockfile entry or exact version. "
                 "If the name is unclaimed, anyone can publish it.")
-    if "/workflows/" in path and not re.search(r"^['\"]?jobs['\"]?\s*:", text, re.M):
+    jobs = _jobs(lines)
+    if "/workflows/" in path and jobs == []:
         out.append(Finding("pipeline-empty-workflow", "high", path, 1, "This workflow has no jobs, so it checks nothing."))
+    for start, block in jobs or []:
+        inner = [line for line in block[1:] if line.strip()]
+        setting = next((i for i, line in enumerate(block) if inner and _indent(line) == _indent(inner[0])
+                        and re.match(NEVER_FAILS, line.strip())), None)
+        if setting is not None and SCANNERS.search("\n".join(block)):
+            add("pipeline-nonblocking-check", "medium", start + setting, "This security job may fail without failing the workflow.")
     for start, block in _steps(lines):
         body = "\n".join(block)
-        if SCANNERS.search(body) and re.search(r"^\s*-?\s*continue-on-error:\s*true\b", body, re.M):
+        if SCANNERS.search(body) and re.search(rf"^\s*-?\s*{NEVER_FAILS}", body, re.M):
             add("pipeline-nonblocking-check", "medium", start, "This security step may fail without failing the job.")
     return out
 

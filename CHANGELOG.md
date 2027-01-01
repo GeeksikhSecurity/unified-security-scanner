@@ -12,7 +12,7 @@ remove the old setup and follow the [README](README.md).
 
 ### Added
 - Every engine must find a planted problem before its result counts. A missing, crashed or blind
-  check gives `INCOMPLETE` (exit code 2), never a pass.
+  required check gives `INCOMPLETE` (exit code 2), never a pass.
 - Built-in checks for secrets, CI steps that cannot fail, AWS trust policies, MCP tools and skills, and basic repo files.
 - Gitleaks, Opengrep, OSV-Scanner and zizmor, pinned by version and SHA-256.
 - A GitHub Action, a commit hook, SARIF and JSON reports, a multi-repo summary and an AI-DLC gate check.
@@ -29,7 +29,7 @@ remove the old setup and follow the [README](README.md).
 
 ### Security
 - Pull requests are judged by the policy and MCP lock on their base commit, so they cannot approve their own changes.
-- A file that cannot be read in full makes the scan incomplete.
+- A file that cannot be read in full makes the scan incomplete, unless that file is an accepted risk.
 - A scanned folder's own Git settings cannot run programs.
 
 ## 2.0.0

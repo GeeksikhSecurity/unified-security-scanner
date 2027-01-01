@@ -7,6 +7,7 @@ repository and workflow can use it. Only JSON policy files are read.
 from __future__ import annotations
 
 import json
+import re
 
 from ..model import Finding, SelfTestFailed
 
@@ -43,6 +44,11 @@ def _values(statement: dict, claim: str) -> list[str]:
     return out
 
 
+def _covers(pattern: str, action: str) -> bool:
+    """IAM patterns: * is any text and ? is any one character."""
+    return bool(re.fullmatch("".join({"*": ".*", "?": "."}.get(c, re.escape(c)) for c in pattern), action, re.I))
+
+
 def _too_wide(subject: str) -> bool:
     """True unless the value names one owner and one repository."""
     kind, _, rest = subject.partition(":")
@@ -54,14 +60,13 @@ def check(text: str, path: str) -> list[Finding]:
     try:
         data = json.loads(text)
     except (json.JSONDecodeError, RecursionError):
-        return []
+        return [Finding("trust-unread", "medium", path, 1, "Not valid JSON, so its trust policy was not checked.", context="parse")]
     out = []
     for index, statement in enumerate(_statements(data)):
         principal = statement["Principal"]
         federated = _list(principal.get("Federated", [])) if isinstance(principal, dict) else []
-        actions = {str(a).lower() for a in _list(statement["Action"])}
         if statement.get("Effect") != "Allow" or not any(ISSUER in str(f) for f in federated) \
-                or not actions & {ACTION, "sts:*", "*"}:
+                or not any(_covers(str(a), ACTION) for a in _list(statement["Action"])):
             continue
 
         def add(rule: str, severity: str, message: str) -> None:
@@ -73,7 +78,7 @@ def check(text: str, path: str) -> list[Finding]:
         elif any(_too_wide(s) for s in subjects):
             add("trust-wide-subject", "high", "This role's subject check does not name a single repository.")
         audiences = _values(statement, "aud")
-        if not audiences or any("*" in a for a in audiences):
+        if not audiences or any(c in a for a in audiences for c in "*?"):
             add("trust-no-audience", "medium", "This role does not check who the GitHub token was issued for.")
     return out
 

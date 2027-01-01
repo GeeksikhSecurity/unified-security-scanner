@@ -97,8 +97,9 @@ class Gitleaks(External):
         return [
             # generic-api-key guesses from entropy and is often wrong, so it warns instead of blocking.
             Finding(f"secret-gitleaks-{r['RuleID']}", "medium" if r["RuleID"] == "generic-api-key" else "critical",
-                    _relative(r["File"], root), r["StartLine"], "Possible credential. Revoke it at the provider, then remove it.")
-            for r in self._json(proc.stdout or b"[]") or []
+                    _relative(r["File"], root), r["StartLine"], "Possible credential. Revoke it at the provider, then remove it.",
+                    columns=(r["StartColumn"], r["EndColumn"]))
+            for r in self._json(proc.stdout)
         ]
 
 
@@ -117,11 +118,14 @@ class Opengrep(External):
             "import subprocess\n"
             "def a(cmd):\n    subprocess.run(cmd, shell=True)  # nosemgrep\n"
             "def b(text):\n    eval(text)\n"
-            "def c(db, name):\n    db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n")
+            "def c(db, name):\n    db.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n"
+            "import pickle, requests\n"
+            "def d(data, url):\n    pickle.loads(data)\n    requests.get(url, verify=False)\n")
         (root / "planted.js").write_text(
-            'const { exec } = require("child_process");\nfunction f(c) { exec(`cat ${c}`); }\n')
+            'const { exec } = require("child_process");\nfunction f(c) { exec(`cat ${c}`); }\nfunction g(c) { eval(c); }\n')
         (root / "broken.py").write_text("def (((:\neval(x)\n")
-        return {"code-unread", "code-shell-injection-python", "code-eval-python", "code-sql-injection-python", "code-shell-injection-js"}
+        return {"code-unread", "code-shell-injection-python", "code-eval-python", "code-sql-injection-python",
+                "code-unsafe-deserialize-python", "code-tls-verify-off-python", "code-shell-injection-js", "code-eval-js"}
 
     def run(self, root: Path) -> list[Finding]:
         (root / ".semgrepignore").write_text("")  # replaces the default list, which skips tests/
@@ -167,7 +171,7 @@ class Osv(External):
         # 1 means vulnerabilities were found. Anything else, such as 127 for no network, is an error.
         proc = self._run(["scan", "source", "-r", "--no-ignore", "--allow-no-lockfiles", "--format=json", "."], root, ok=(0, 1))
         out = []
-        for result in self._json(proc.stdout).get("results") or []:
+        for result in self._json(proc.stdout)["results"]:
             path = _relative(result["source"]["path"], root)
             for package in result["packages"]:
                 info, vulns = package["package"], {v["id"]: v for v in package.get("vulnerabilities", [])}

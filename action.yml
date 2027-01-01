@@ -5,7 +5,7 @@ inputs:
     description: Folder to scan
     default: .
   policy-ref:
-    description: Commit to read .uss.toml and the MCP lock from. For pull requests, use the base commit so a change cannot weaken its own gate.
+    description: Commit to read .uss.toml and the MCP lock from. Pull requests use their base commit unless you set this, so a change cannot weaken its own gate. Needs the full history, so check out with fetch-depth 0.
     default: ''
 outputs:
   evidence:
@@ -27,7 +27,7 @@ runs:
       shell: bash
       env:
         TARGET: ${{ inputs.path }}
-        POLICY_REF: ${{ inputs.policy-ref }}
+        POLICY_REF: ${{ inputs.policy-ref || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         TOOLS: ${{ runner.temp }}/uss-tools
         OUT: ${{ runner.temp }}/uss
       run: |

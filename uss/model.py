@@ -16,7 +16,7 @@ ERROR = "error"
 COVERED = (OK, NOT_APPLICABLE)
 
 # Rules that report a file the engine could not read in full.
-UNREAD = ("file-unread", "code-unread")
+UNREAD = ("file-unread", "code-unread", "trust-unread")
 
 
 class ToolMissing(Exception):
@@ -38,6 +38,7 @@ class Finding:
     context: str = ""  # stable, non-secret text that tells similar findings apart
     controls: list[str] = field(default_factory=list)
     accepted: dict | None = None
+    columns: tuple[int, int] = (0, 0)  # where a secret sits on its line, to spot duplicates
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
@@ -47,11 +48,12 @@ class Finding:
     @property
     def fingerprint(self) -> str:
         raw = "\0".join((self.rule, self.path, self.context or str(self.line)))
-        return hashlib.sha256(raw.encode()).hexdigest()[:24]
+        return hashlib.sha256(raw.encode(errors="surrogateescape")).hexdigest()[:24]
 
     def to_dict(self) -> dict:
         data = asdict(self)
         data.pop("context")
+        data.pop("columns")
         data["fingerprint"] = self.fingerprint
         return data
 

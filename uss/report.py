@@ -48,7 +48,7 @@ def sarif(data: dict) -> dict:
             "ruleId": f["rule"], "level": levels[f["severity"]], "message": {"text": f["message"]},
             "partialFingerprints": {"uss/v1": f["fingerprint"]},
             "locations": [{"physicalLocation": {
-                "artifactLocation": {"uri": urllib.parse.quote(f["path"])}, "region": {"startLine": f["line"]}}}],
+                "artifactLocation": {"uri": urllib.parse.quote(f["path"], errors="surrogateescape")}, "region": {"startLine": f["line"]}}}],
             **({"suppressions": [{"kind": "external", "justification": f["accepted"]["reason"]}]} if f["accepted"] else {}),
         })
     failures = [e for e in data["engines"] if e["status"] not in COVERED]
@@ -99,7 +99,7 @@ def terminal(data: dict) -> str:
 def summary(reports: list[dict]) -> str:
     """One Markdown table across repositories."""
     def cell(text) -> str:
-        return clean(text).replace("|", "\\|").replace("<", "&lt;").replace("`", "'")
+        return clean(text).replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;").replace("`", "'")
 
     rows = ["| Repo | Verdict | Critical | High | Medium | Low | Accepted | Checks that did not run | Scanned |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]

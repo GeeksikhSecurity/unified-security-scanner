@@ -28,6 +28,7 @@ is `INCOMPLETE`, never a pass.
 Pin the action to a full commit SHA.
 
 ```yaml
+on: pull_request
 permissions:
   contents: read
 jobs:
@@ -37,14 +38,12 @@ jobs:
       - uses: actions/checkout@<commit-sha>
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 0 # the base commit holds the policy
       - uses: GeeksikhSecurity/unified-security-scanner@<commit-sha>
-        with:
-          policy-ref: ${{ github.event.pull_request.base.sha }}
 ```
 
-`policy-ref` reads the policy and the MCP lock from the base commit, so a pull
-request cannot loosen the gate that judges it. Make the job a required check, or it only advises.
+On a pull request the policy and the MCP lock are read from the base commit, so the
+change cannot loosen the gate that judges it. Set `policy-ref` to use another commit. Make the job a required check, or it only advises.
 
 ## Use it on your machine
 
@@ -54,6 +53,7 @@ You need Python 3.11 or later. The scanner has no Python dependencies.
 git clone https://github.com/GeeksikhSecurity/unified-security-scanner
 cd unified-security-scanner
 tools/install.sh ~/.local/share/uss-tools   # Linux x86-64 only; elsewhere, install the four tools yourself
+export PATH="$HOME/.local/share/uss-tools:$PATH"
 pipx install .
 uss selftest
 uss scan /path/to/repo
@@ -93,7 +93,7 @@ To approve it, first merge an entry for `mcp-tool-changed` or `mcp-tool-unreview
 with the tool's file as the path. Then merge the tool with its updated lock.
 
 A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-unread`
-(syntax not understood) or `file-unread` (text over 20 MB) for that path.
+(syntax not understood), `trust-unread` (invalid JSON) or `file-unread` (text over 20 MB) for that path.
 
 ## Fit with an AI development lifecycle
 
@@ -111,7 +111,7 @@ A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-u
 - It needs Git 2.31 or later. Git filters are switched off, so a file that uses one, such as Git LFS,
   may be reported as an uncommitted change.
 - `mcp` follows a tool's arguments through simple assignments inside one Python
-  function. It misses flaws that cross functions, and does not check TypeScript tool code.
+  function. It misses flaws that cross functions, allows a tool that runs the SQL it is given, and does not check TypeScript tool code.
 - `code` has a small rule set. Keep CodeQL on for public repos.
 - Text rules for poisoned descriptions catch known wording, not every attack.
 - Parameter descriptions held in a separate Python class are not checked for poisoned text.

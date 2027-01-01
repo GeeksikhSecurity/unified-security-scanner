@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -20,17 +21,30 @@ class RepoError(Exception):
     pass
 
 
-def git(root: Path, *args: str, settings: tuple[tuple[str, str], ...] = ()) -> bytes:
-    """Run git without letting the folder's own .git/config start a program."""
+def git(root: Path, *args: str, settings: tuple[tuple[str, str], ...] = (), limit: int = -1) -> bytes:
+    """Run git, reading at most limit bytes of its output, without letting the folder's own .git/config start a program."""
     env = dict(os.environ)
     env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")  # never fetch or write
-    settings = (("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), *settings)
+    settings = (("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("safe.bareRepository", "explicit"), *settings)
     # Passed by environment, because "-c" cannot carry a name that contains "=".
     start = int(env.get("GIT_CONFIG_COUNT") or 0)
     for i, (key, value) in enumerate(settings, start):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
     env["GIT_CONFIG_COUNT"] = str(start + len(settings))
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=120, env=env)
+    command = ["git", "-C", str(root), *args]
+    if limit >= 0:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as part:
+            data = part.stdout.read(limit)
+            if len(data) == limit:
+                part.kill()
+                return data
+        if part.returncode:
+            raise RepoError(f"git {args[0]} failed")
+        return data
+    try:
+        proc = subprocess.run(command, capture_output=True, timeout=120, env=env)
+    except subprocess.TimeoutExpired as err:
+        raise RepoError(f"git {args[0]} took too long") from err
     if proc.returncode:
         raise RepoError(proc.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
     return proc.stdout
@@ -38,13 +52,32 @@ def git(root: Path, *args: str, settings: tuple[tuple[str, str], ...] = ()) -> b
 
 def filters_off(root: Path) -> tuple[tuple[str, str], ...]:
     """Settings that switch off every clean and process filter, which git status would otherwise run."""
-    listed = git(root, "config", "--list", "--name-only", "-z", settings=(("uss.guard", "1"),))
-    names = {n for n in os.fsdecode(listed).split("\0") if n}
-    if "uss.guard" not in names:
+    guard = secrets.token_hex(8)  # the folder's own config cannot guess it
+    entries = os.fsdecode(git(root, "config", "--list", "-z", settings=(("uss.guard", guard),))).split("\0")
+    names = {e.partition("\n")[0] for e in entries if e}
+    if f"uss.guard\n{guard}" not in entries:
         raise RepoError("git 2.31 or later is needed to scan safely")
     drivers = {n.rpartition(".")[0] for n in names if n.startswith("filter.")}
     return tuple((f"{d}.{key}", value) for d in sorted(drivers)
                  for key, value in (("clean", ""), ("process", ""), ("required", "false")))
+
+
+def in_work_tree(root: Path) -> bool:
+    """True for a folder inside a git work tree, unless that work tree ignores it."""
+    above = next((p for p in root.parents if (p / ".git").exists()), None)
+    if above is None:
+        return False
+    try:
+        top = Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel")).strip()).resolve()
+    except (RepoError, OSError):
+        return False
+    if top != above:
+        return False
+    try:
+        git(above, "check-ignore", "-q", "--", str(root.relative_to(above)))
+    except RepoError:
+        return True  # git answers 1 for a folder that it does not ignore
+    return False
 
 
 class Repo:
@@ -61,6 +94,8 @@ class Repo:
         self.is_git = (self.root / ".git").exists()
         if staged and not self.is_git:
             raise RepoError("--staged needs the root of a git repository")
+        self.is_git = self.is_git or in_work_tree(self.root)
+        self._filters = filters_off(self.root) if self.is_git else ()  # first, because it refuses an unsafe git
         self._files: dict[str, bytes] = {}
         self._load()
 
@@ -69,7 +104,7 @@ class Repo:
             names = []
             for base, dirs, files in os.walk(self.root):
                 dirs[:] = [d for d in dirs if d not in {".git", "node_modules", ".venv", "__pycache__"}]
-                names += [str((Path(base) / f).relative_to(self.root)) for f in files]
+                names += [(Path(base) / f).relative_to(self.root).as_posix() for f in files]
             return sorted(names)
         if self.staged:
             out = git(self.root, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
@@ -79,15 +114,15 @@ class Repo:
                 self.commit = git(self.root, "rev-parse", "HEAD").decode().strip()
             except RepoError:
                 self.commit = ""  # no commits yet
-            self.dirty = bool(git(self.root, "status", "--porcelain", "--ignore-submodules=dirty",
-                                  settings=filters_off(self.root)).strip())
+            self.dirty = bool(git(self.root, "status", "--porcelain", "--ignore-submodules=dirty", "--", ".",
+                                  settings=self._filters).strip())
         return sorted({n for n in out.decode(errors="surrogateescape").split("\0") if n})
 
     def _load(self) -> None:
         for name in self._names():
             path = self.root / name
             if self.staged:
-                data = git(self.root, "show", f":{name}")
+                data = git(self.root, "cat-file", "blob", f":0:{name}", limit=MAX_BYTES + 1)
             else:
                 if path.is_symlink():
                     self.skipped.append({"path": name, "reason": "symlink"})
@@ -112,6 +147,12 @@ class Repo:
         if not git(self.root, "ls-tree", "--name-only", self.base, name).strip():
             return None
         return git(self.root, "show", f"{self.base}:./{name}").decode()
+
+    def staged_text(self, name: str) -> str | None:
+        """A file as it is in the index, or None if it is not there."""
+        if not git(self.root, "ls-files", "--cached", "--", name).strip():
+            return None
+        return git(self.root, "cat-file", "blob", f":0:{name}").decode()
 
     def names(self, *suffixes: str) -> list[str]:
         return [n for n in self._files if not suffixes or n.endswith(suffixes)]

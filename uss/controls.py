@@ -11,6 +11,7 @@ PREFIXES = {
     "zizmor-": ["OSPS-AC-04.01", "OSPS-BR-01.03", "NCSC-6"],
     "osv-": ["OSPS-VM-05.03", "NCSC-6", "NCSC-7"],
     "code-": ["OSPS-VM-06.02", "NCSC-3", "NCSC-7"],
+    "file-": ["OSPS-VM-06.02", "NCSC-3", "NCSC-7"],
     "mcp-": ["AAIF-BPG-3.1", "AAIF-BPG-3.3", "NCSC-4", "NCSC-7"],
     "skill-": ["AAIF-BPG-3.2.1", "NCSC-4"],
     "repo-": ["OSPS-QA-02.01", "NCSC-5"],

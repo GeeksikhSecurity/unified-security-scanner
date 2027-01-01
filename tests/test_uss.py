@@ -14,9 +14,10 @@ from unittest import mock
 from uss import policy, report
 from uss import repo as repo_module
 from uss.cli import main
-from uss.engines import ENGINES, NAMES, run_engine
+from uss.controls import controls_for
+from uss.engines import ENGINES, NAMES, drop_duplicates, run_engine
 from uss.engines import external, mcp, pipeline, secrets, trust
-from uss.model import ERROR, NOT_INSTALLED, OK, SELFTEST_FAILED, EngineResult, Finding
+from uss.model import ERROR, NOT_INSTALLED, OK, SELFTEST_FAILED, UNREAD, EngineResult, Finding
 from uss.repo import Repo, RepoError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,6 +61,39 @@ class SecretTests(TempRepo):
                 self.assertEqual(code, 1)
                 self.assertIn(f"secret-{name}", out)
                 self.assertNotIn(value[-20:], out)
+
+    def test_a_key_wrapped_in_short_lines_is_found(self):
+        body = (secrets.samples()["npm-token"][4:] * 3)[:96]
+        key = "-----BEGIN " + "PRIVATE KEY-----\n" + "\n".join(body[i:i + 24] for i in range(0, 96, 24))
+        self.assertEqual(rules(secrets.find(key, "a")), {"secret-private-key"})
+
+    def test_two_secrets_on_one_line_are_both_kept(self):
+        def results(*columns):
+            return [EngineResult("secrets", OK, findings=[Finding("secret-npm-token", "critical", "a", 1, "m", columns=(6, 46))]),
+                    EngineResult("gitleaks", OK, findings=[Finding("secret-gitleaks-x", "critical", "a", 1, "m", columns=columns)])]
+        for columns, kept in (((6, 46), 0), ((54, 93), 1)):
+            found = results(*columns)
+            drop_duplicates(found)
+            self.assertEqual(len(found[1].findings), kept)
+
+    def test_a_staged_secret_is_not_excused_by_an_unstaged_policy(self):
+        self.git("init", "-q")
+        self.write("a.txt", secrets.samples()["npm-token"])
+        self.git("add", ".")
+        self.write(".uss.toml", '[[accept]]\nrule="secret-*"\npath="*"\nreason="r"\nowner="o"\nexpires=%s\n'
+                   % (dt.date.today() + dt.timedelta(days=5)))
+        scan = ("scan", str(self.dir), "--staged", "--only", "secrets")
+        self.assertEqual(self.uss(*scan)[0], 1)
+        self.git("add", ".")
+        self.assertEqual(self.uss(*scan)[0], 0)
+
+    def test_a_large_staged_file_is_not_read_in_full(self):
+        self.git("init", "-q")
+        self.write("a.txt", "x" * 50_000)
+        self.git("add", ".")
+        with mock.patch.object(repo_module, "MAX_BYTES", 1000):
+            repo = Repo(self.dir, staged=True)
+        self.assertEqual(rules(repo.too_large()), {"file-unread"})
 
     def test_documented_placeholders_are_ignored(self):
         text = "AKIAIOSFODNN7" + "EXAMPLE\n" + "sk-" + "x" * 48 + "\n-----BEGIN PRIVATE" + " KEY-----"
@@ -232,6 +266,100 @@ class McpTests(unittest.TestCase):
         self.assertEqual(check("some-server@1.2.3"), set())
 
 
+    def test_sql_built_before_the_call(self):
+        for body in ("q = 'SELECT ' + name\ndb.execute(q)", "q: str = f'SELECT {name}'\ndb.execute(text(q))",
+                     "q = 'SELECT '\nq += name\ndb.execute(q)", "db.execute('SELECT {}'.format(name))"):
+            with self.subTest(body):
+                self.assertIn("mcp-sql-injection", self.handler(body))
+        for body in ("db.execute('SELECT ?', (name,))", "q = select(T).where(T.name == name)\ndb.execute(q)"):
+            with self.subTest(body):
+                self.assertEqual(self.handler(body), set())
+
+    def test_a_path_check_must_be_used_and_cover_the_path(self):
+        for body in ("open(file=name)", "p = ROOT / name\nif OTHER.is_relative_to(ROOT): pass\nreturn p.read_text()",
+                     "p = ROOT / name\np.is_relative_to(ROOT)\nreturn p.read_text()"):
+            with self.subTest(body):
+                self.assertIn("mcp-path-traversal", self.handler(body))
+        for body in ("p = (ROOT / name).resolve()\np.relative_to(ROOT)\nreturn p.read_text()",
+                     "p = ROOT / name\nsafe = p.resolve()\nif not safe.is_relative_to(ROOT): raise ValueError\nreturn p.read_text()",
+                     "p = os.path.realpath(name)\nif os.path.commonpath([ROOT, p]) != ROOT: raise ValueError\nq = p + '.txt'\nreturn open(q).read()"):
+            with self.subTest(body):
+                self.assertEqual(self.handler(body), set())
+
+    def test_only_this_computer_may_use_plain_http(self):
+        def check(url):
+            return rules(mcp.check_client_config(json.dumps({"mcpServers": {"a": {"url": url}}}), ".mcp.json"))
+        for url in ("http://localhost:3000/mcp", "http://127.0.0.1", "http://[::1]:80/", "https://example.com"):
+            self.assertEqual(check(url), set(), url)
+        for url in ("http://localhost.example.com/", "http://localhost@example.com/", "HTTP://example.com"):
+            self.assertEqual(check(url), {"mcp-plaintext-server"}, url)
+
+    def test_lock_refuses_a_file_it_cannot_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "s.py").write_text("@mcp.tool()\ndef (((:\n")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["lock", tmp]), 2)
+            self.assertFalse(Path(tmp, mcp.LOCK_FILE).exists())
+
+
+class PipelineGapTests(TempRepo):
+    def found(self, steps="", job="", jobs=None):
+        text = jobs if jobs is not None else f"jobs:\n  a:\n    runs-on: x\n{job}    steps:\n{steps}"
+        self.write(".github/workflows/a.yml", f"on: push\n{text}\n")
+        return rules(pipeline.Pipeline().scan(Repo(self.dir)))
+
+    def test_downloads_piped_to_any_shell(self):
+        for shell in ("/bin/bash", "sudo -E bash", "sudo -u root /usr/bin/bash -s", "/usr/bin/env bash", "sudo A=1 sh"):
+            with self.subTest(shell):
+                self.assertIn("pipeline-remote-script", self.found(f"      - run: curl https://x | {shell}\n"))
+        self.assertEqual(self.found("      - run: curl https://x | sudo tee /etc/apt/x.list\n"), set())
+
+    def test_npx_needs_a_locked_version(self):
+        self.write("package.json", '{"devDependencies": {"foo": "^1"}}')
+        self.assertEqual(self.found("      - run: npx foo\n"), {"pipeline-unlocked-package"})
+        self.write("yarn.lock", "")
+        self.assertEqual(self.found("      - run: npx foo\n"), set())
+        self.assertEqual(self.found("      - run: npx foo@latest\n"), {"pipeline-unlocked-package"})
+
+    def test_a_workflow_without_jobs(self):
+        for jobs in ("jobs: {}", "jobs:", "jobs: # later", "name: x"):
+            with self.subTest(jobs):
+                self.assertEqual(self.found(jobs=jobs), {"pipeline-empty-workflow"})
+        self.assertEqual(self.found(jobs="jobs: {a: {runs-on: x}}"), set())
+
+    def test_a_security_job_that_may_fail(self):
+        step = "      - run: npm audit\n"
+        for value in ("true", "${{ true }}"):
+            self.assertEqual(self.found(step, f"    continue-on-error: {value}\n"), {"pipeline-nonblocking-check"})
+        other = "  b:\n    continue-on-error: true\n    steps:\n      - run: make\n"
+        self.assertEqual(self.found(step + other), set())
+
+    def test_printed_text_is_not_a_check(self):
+        self.assertEqual(self.found('      - run: echo "npm audit || true"\n'), set())
+        for run in ('npm audit || echo "failed"', 'echo "start"; npm audit || true', 'echo "$(npm audit)" || true'):
+            with self.subTest(run):
+                self.assertEqual(self.found(f"      - run: {run}\n"), {"pipeline-masked-check"})
+
+
+class TrustGapTests(unittest.TestCase):
+    def policy(self, action, audience="sts.amazonaws.com"):
+        issuer = trust.ISSUER
+        data = json.loads(trust._sample({"StringLike": {f"{issuer}:aud": audience, f"{issuer}:sub": "repo:o/r:ref:x"}}))
+        data["Statement"][0]["Action"] = action
+        return rules(trust.check(json.dumps(data), "t.json"))
+
+    def test_wildcards(self):
+        self.assertEqual(self.policy("sts:AssumeRoleWithWebIdentity"), set())
+        for action in ("sts:AssumeRole*", "sts:AssumeRoleWithWebIdentit?", ["sts:TagSession", "*"]):
+            self.assertEqual(self.policy(action, "sts.amazonaws.co?"), {"trust-no-audience"}, action)
+        self.assertEqual(self.policy("sts:AssumeRole", "*"), set())
+
+    def test_invalid_json_is_not_clean(self):
+        result = EngineResult("trust", OK, findings=trust.check("{ // note\n}", "t.json"))
+        policy.mark_unread([result])
+        self.assertEqual(result.status, ERROR)
+
+
 class FakeEngine:
     name, version = "secrets", "1"
 
@@ -287,6 +415,53 @@ class GateTests(TempRepo):
         for bad in ("fail-on = 'low'", "fail_on = 'none'", "optional_engines = ['typo']", "x ="):
             with self.subTest(bad), self.assertRaises(policy.PolicyError):
                 policy.parse(bad, "t", NAMES, DAY)
+
+    def test_a_malformed_policy_is_an_error_not_a_crash(self):
+        for bad in ({"owner": " "}, {"reason": ""}, {"rule": "?*"}, {"rule": "[a-z]*"}, {"expires": "2027-02-01T00:00:00"}):
+            with self.subTest(bad), self.assertRaises(policy.PolicyError):
+                self.accept(**bad)
+        for bad in ("optional_engines = 1", "optional_engines = [1]", "accept = 1", "accept = ['x']", "fail_on = 1",
+                    "[[accept]]\nrule = 1\npath = 'a'\nreason = 'r'\nowner = 'o'\nexpires = 2027-02-01"):
+            with self.subTest(bad), self.assertRaises(policy.PolicyError):
+                policy.parse(bad, "t", NAMES, DAY)
+        (self.dir / ".uss.toml").write_bytes(b"fail_on = '\xff'")
+        self.assertEqual(self.uss("scan", str(self.dir), "--only", "secrets")[0], 2)
+
+    def test_fail_on_cannot_weaken_the_base_policy(self):
+        self.git("init", "-q", "-b", "main")
+        self.write(".uss.toml", 'fail_on = "medium"\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "x")
+        for level, code in (("critical", 2), ("medium", 0), ("low", 0)):
+            self.assertEqual(self.uss("scan", str(self.dir), "--only", "secrets", "--policy-ref", "main", "--fail-on", level)[0], code)
+
+    def test_a_subfolder_follows_the_rules_of_its_repo(self):
+        self.git("init", "-q", "-b", "main")
+        self.write("sub/a.txt", "x")
+        self.write("sub/ignored/b.txt", "x")
+        self.write(".gitignore", "ignored/\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "x")
+        self.write("other.txt", "x")
+        repo = Repo(self.dir / "sub")
+        self.assertEqual((repo.names(), bool(repo.commit), repo.dirty), (["a.txt"], True, False))
+        # A folder that git ignores is still scanned when someone asks for it.
+        self.assertEqual(Repo(self.dir / "sub/ignored").names(), ["b.txt"])
+
+    def test_a_slow_git_is_incomplete(self):
+        with mock.patch.object(repo_module.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 1)), \
+                self.assertRaises(RepoError):
+            repo_module.git(self.dir, "status")
+
+    def test_the_folder_cannot_fake_the_git_version_check(self):
+        self.git("init", "-q")
+        self.git("config", "uss.guard", "1")
+        run = subprocess.run
+
+        def old_git(command, env, **rest):  # git before 2.31 ignores settings passed by environment
+            return run(command, env={k: v for k, v in env.items() if not k.startswith("GIT_CONFIG_")}, **rest)
+        with mock.patch.object(repo_module.subprocess, "run", old_git), self.assertRaises(RepoError):
+            repo_module.filters_off(self.dir)
 
     def test_expired_acceptance_blocks_again(self):
         accepted = self.accept()
@@ -462,6 +637,24 @@ class ReportTests(TempRepo):
         place = run["results"][0]["locations"][0]["physicalLocation"]
         self.assertEqual((place["region"]["startLine"], place["artifactLocation"]["uri"]), (1, "a%20b.py"))
 
+    def test_a_file_name_that_is_not_utf8(self):
+        data = self.data(path=os.fsdecode(b"\xff.py"))
+        self.assertIn("%FF.py", json.dumps(report.sarif(data)))
+
+    def test_every_rule_family_has_controls(self):
+        for rule in UNREAD:
+            self.assertTrue(controls_for(rule), rule)
+
+    def test_damaged_reports_are_an_error(self):
+        for text in ("[]", '{"schema": "uss-evidence/1"}'):
+            path = self.write("bad.json", text)
+            self.assertEqual(self.uss("summary", str(path))[0], 2)
+
+    def test_summary_cells_cannot_add_columns(self):
+        data = self.data()
+        data["repo"]["name"] = "a\\|b"
+        self.assertIn("a\\\\\\|b", report.summary([data]))
+
     def test_terminal_escapes_are_removed(self):
         self.assertNotIn("\x1b", report.terminal(self.data(path="\x1b[2Jx.py")))
 
@@ -508,6 +701,20 @@ class ToolTests(TempRepo):
         self.assertEqual(code, 2, out)
         self.assertIn("a.py", out)
 
+    def test_empty_tool_output_is_an_error(self):
+        for tool in (external.Gitleaks(), external.Osv()):
+            for raw in (b"", b"{}"):
+                if (tool.name, raw) == ("gitleaks", b"{}"):
+                    continue
+                done = subprocess.CompletedProcess([], 0, raw, b"")
+                with self.subTest(tool.name), mock.patch.object(tool, "_run", return_value=done), self.assertRaises((RuntimeError, KeyError)):
+                    tool.run(self.dir)
+
+    def test_exec_sync_from_require(self):
+        self.need("opengrep")
+        self.write("a.js", 'const { execSync } = require("child_process");\nfunction f(c) { execSync(`cat ${c}`); }\n')
+        self.assertEqual(rules(run_engine(external.Opengrep(), Repo(self.dir)).findings), {"code-shell-injection-js"})
+
     def test_osv_decides_which_files_it_reads(self):
         self.need("osv-scanner")
         self.write("requirements-dev.txt", "django==2.0\n")
@@ -519,6 +726,9 @@ class ToolTests(TempRepo):
 
     def test_aidlc_sensor(self):
         self.need("node")
+        version = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout
+        if int(version.strip().lstrip("v").partition(".")[0]) < 22:
+            self.skipTest("needs Node 22 to run TypeScript")
         worker = ROOT / "integrations/aidlc/aidlc-sensor-uss-security.ts"
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()

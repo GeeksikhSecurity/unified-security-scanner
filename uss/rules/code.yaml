@@ -70,6 +70,9 @@ rules:
                   - pattern-inside: |
                       const {..., exec, ...} = require("child_process")
                       ...
+                  - pattern-inside: |
+                      const {..., execSync, ...} = require("child_process")
+                      ...
       - pattern-not: child_process.exec("...", ...)
       - pattern-not: child_process.execSync("...", ...)
       - pattern-not: exec("...", ...)
