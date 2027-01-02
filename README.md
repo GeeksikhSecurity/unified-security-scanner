@@ -109,10 +109,15 @@ A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-u
 [GitHub security features: what to use, free and paid](docs/github-features-guide.md)
 covers GitHub's own tools, its MCP server and what to recommend to clients.
 
+[Securing AI-assisted development: what large vendors do](docs/ai-sdlc-reference-repos.md)
+compares vendors' public workflows and tools, matched to the Agentic AI Foundation's draft guidance.
+
 ## Limits
 
 - It never runs code from the scanned repo, so it cannot confirm that a flaw is exploitable.
 - It scans current files, not git history.
+- It checks agent skills for hidden text, not for harmful instructions or scripts. Run a
+  [dedicated skill scanner](docs/ai-sdlc-reference-repos.md#what-we-tested) as well.
 - It needs Git 2.31 or later. Git filters are switched off, so a file that uses one, such as Git LFS,
   may be reported as an uncommitted change.
 - `mcp` follows a tool's arguments through simple assignments inside one Python
