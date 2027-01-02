@@ -104,6 +104,11 @@ A file that cannot be read in full gives `INCOMPLETE`. Fix it, or accept `code-u
   status, findings and accepted risks. Findings carry OpenSSF Baseline, NCSC and
   AAIF references. Those mappings are ours and are not a certification.
 
+## Choosing GitHub features
+
+[GitHub security features: what to use, free and paid](docs/github-features-guide.md)
+covers GitHub's own tools, its MCP server and what to recommend to clients.
+
 ## Limits
 
 - It never runs code from the scanned repo, so it cannot confirm that a flaw is exploitable.
